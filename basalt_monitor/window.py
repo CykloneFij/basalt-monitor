@@ -13,6 +13,7 @@ from . import palette as P
 from .client import BasaltClient, Poller
 from .config import APP_ID
 from .mapview import ExpertMap
+from .panels import BottomPanel
 from .status import StatusSection
 
 CSS = f"""
@@ -50,8 +51,7 @@ class MonitorWindow(Gtk.ApplicationWindow):
         self.map_area = ExpertMap()
         root.append(self.map_area)
 
-        self.bottom = Gtk.Label(label="bottom block — next milestone")
-        self.bottom.add_css_class("dim")
+        self.bottom = BottomPanel()
         root.append(self.bottom)
 
         self.footer = Gtk.Label(xalign=0, label="q quit · g grid · r requests · 1–4 view")
@@ -75,11 +75,17 @@ class MonitorWindow(Gtk.ApplicationWindow):
         self.map_area.set_still(
             not self._settings.get_boolean("enable-animations"))
 
+    def set_view(self, n: int):
+        """Bottom block 1-4; view 4 takes over the top gpu/host rows (the TUI)."""
+        self.bottom.set_view(n)
+        self.status.set_detail_visible(n != 3)
+
     # --- poller callbacks (already on the GTK thread) ---
 
     def _on_full(self, st, sl, m):
         self.banner.set_visible(False)
         self.status.update(st, sl, m)
+        self.bottom.update(st, sl, m)
         self.map_area.feed(m.get("experts_map"))
 
     def _on_fast(self, m):

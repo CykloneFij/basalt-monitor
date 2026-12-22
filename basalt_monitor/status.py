@@ -10,7 +10,7 @@ gi.require_version("Gtk", "4.0")
 from gi.repository import Gtk  # noqa: E402
 
 from . import palette as P
-from .formatters import DASH, gib, is_num, mk, num, uptime
+from .formatters import DASH, gpu_line, host_line, is_num, mk, num, uptime
 
 FG, DIM, FG2 = P.FG, P.FG3, P.FG2
 
@@ -32,6 +32,11 @@ class StatusSection(Gtk.Box):
     def _set(self, name: str, markup: str):
         if self._last_key != (name, markup):
             self._labels[name].set_markup(markup)
+
+    def set_detail_visible(self, visible: bool):
+        """View 4 (hardware) takes over the top gpu/host rows, as in the TUI."""
+        self._labels["gpu"].set_visible(visible)
+        self._labels["host"].set_visible(visible)
 
     def update(self, st: dict, sl: list, m: dict):
         lv = m.get("live") or {}
@@ -75,18 +80,8 @@ class StatusSection(Gtk.Box):
         self._set("speed", mk(*segs))
 
         if g:
-            vu, vt = gib(g.get("mem_used")), gib(g.get("mem_total"))
-            self._set("gpu", mk(
-                (f"gpu {num(g.get('util'), '{:.0f}')}% · {num(g.get('temp'), '{:.0f}')} °C · "
-                 f"{num(g.get('power'), '{:.0f}')}/{num(g.get('power_limit'), '{:.0f}')} W · "
-                 f"VRAM {vu:.1f}/{vt:.1f} GiB · experts {g.get('expert_slots', '?')} · "
-                 f"sm {num(g.get('sm_clock'), '{:.0f}')} MHz", DIM, False)))
-        self._set("host", mk(
-            (f"host cpu {num(h.get('cpu'), '{:.0f}')}% · "
-             f"ram {gib(h.get('ram_used')):.1f}/{gib(h.get('ram_total')):.1f} GiB · "
-             f"pcie gen{g.get('pcie_gen', '?')} x{g.get('pcie_width', '?')} · "
-             f"rx {num(g.get('pcie_rx_mb'), '{:.0f}')} / tx {num(g.get('pcie_tx_mb'), '{:.0f}')} MB",
-             DIM, False)))
+            self._set("gpu", mk((gpu_line(g), DIM, False)))
+        self._set("host", mk((host_line(h, g), DIM, False)))
 
         # the experts hero: last request's lookups by tier served
         hit = req0.get("hit_rate")

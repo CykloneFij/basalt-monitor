@@ -38,6 +38,23 @@ def clock(t) -> str:
     return time.strftime("%H:%M:%S", time.localtime(t)) if t else DASH
 
 
+def gpu_line(g: dict) -> str:
+    """The gpu row — shared by the top section and the hardware view."""
+    vu, vt = gib(g.get("mem_used")), gib(g.get("mem_total"))
+    return (f"gpu {num(g.get('util'), '{:.0f}')}% · {num(g.get('temp'), '{:.0f}')} °C · "
+            f"{num(g.get('power'), '{:.0f}')}/{num(g.get('power_limit'), '{:.0f}')} W · "
+            f"VRAM {vu:.1f}/{vt:.1f} GiB · experts {g.get('expert_slots', '?')} · "
+            f"sm {num(g.get('sm_clock'), '{:.0f}')} MHz")
+
+
+def host_line(h: dict, g: dict) -> str:
+    """The host row — shared by the top section and the hardware view."""
+    return (f"host cpu {num(h.get('cpu'), '{:.0f}')}% · "
+            f"ram {gib(h.get('ram_used')):.1f}/{gib(h.get('ram_total')):.1f} GiB · "
+            f"pcie gen{g.get('pcie_gen', '?')} x{g.get('pcie_width', '?')} · "
+            f"rx {num(g.get('pcie_rx_mb'), '{:.0f}')} / tx {num(g.get('pcie_tx_mb'), '{:.0f}')} MB")
+
+
 def _esc(s: str) -> str:
     return (s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;"))
 
