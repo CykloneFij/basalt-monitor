@@ -9,7 +9,7 @@ from __future__ import annotations
 import gi
 gi.require_version("Gtk", "4.0")
 gi.require_version("Gdk", "4.0")
-from gi.repository import Gdk, Gio, Gtk  # noqa: E402
+from gi.repository import Gdk, Gio, GLib, Gtk  # noqa: E402
 
 from . import conf
 from . import palette as P
@@ -306,6 +306,7 @@ class MonitorWindow(Gtk.ApplicationWindow):
         self.map_area = self.hero.map   # g hides it, reduced motion stills it
 
         self.bottom = BottomPanel()
+        self.bottom.set_vexpand(True)   # the views claim their share too
         root.append(self.bottom)
 
         self.footer = Gtk.Label(xalign=0)

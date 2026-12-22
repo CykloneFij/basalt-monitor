@@ -129,9 +129,12 @@ class HeroRow(Gtk.Box):
         super().__init__(orientation=Gtk.Orientation.HORIZONTAL, spacing=48)
         self.set_margin_top(14)
         self.set_margin_bottom(10)
+        # vexpand anywhere inside the hero makes the root box feed the
+        # hero the surplus instead of the bottom (measured) — so the map
+        # and the charts stay fixed-height and the bottom expands
         self.map = ExpertMap()
-        self.map.set_vexpand(True)
-        self.map.set_size_request(-1, 160)
+        self.map.set_vexpand(False)
+        self.map.set_size_request(-1, 300)
 
         self._dc = self._figure_column("DECODE")
         self._pc = self._figure_column("PREFILL")
@@ -156,7 +159,7 @@ class HeroRow(Gtk.Box):
         sub.set_ellipsize(Pango.EllipsizeMode.END)
         box.append(sub)
         crow = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-        ch = SparkChart(140, P.FG2, fill=True)
+        ch = SparkChart(330, P.FG2, fill=True)
         crow.append(ch)
         tk = _lab("", "bp-hero-tk")
         tk.set_valign(Gtk.Align.START)

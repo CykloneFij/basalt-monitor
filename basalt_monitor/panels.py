@@ -1232,10 +1232,10 @@ class _SegLabels(Gtk.DrawingArea):
             val = gib1(c["val"])
             cr.select_font_face("Sans")
             cr.set_font_size(12)
-            nw = cr.text_extent(c["name"])[2]
+            nw = cr.text_extents(c["name"])[2]
             cr.select_font_face("Monospace")
             cr.set_font_size(12)
-            vw = cr.text_extent(val)[2]
+            vw = cr.text_extents(val)[2]
             x = W - max(nw, vw) if c["right"] else c["x"] / 100 * W
             cr.set_source_rgb(*P.hex_rgb(P.FG3))
             cr.move_to(x, 11)
