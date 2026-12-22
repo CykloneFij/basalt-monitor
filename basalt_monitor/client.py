@@ -52,7 +52,8 @@ class Poller:
     """
 
     def __init__(self, client: BasaltClient, on_full, on_fast, on_error,
-                 base: float = BASE_TICK, fast: float = FAST_TICK):
+                 base: float = BASE_TICK, fast: float = FAST_TICK,
+                 dispatch=None):
         self.client = client
         self.on_full = on_full      # (status, slots, metrics)
         self.on_fast = on_fast      # (metrics,)
@@ -61,6 +62,7 @@ class Poller:
         self.fast = fast
         self.every = max(1, round(base / fast))
         self.grid_on = False        # set by the UI
+        self._dispatch = dispatch   # None → GLib.idle_add (the GTK thread)
         self._has_data = False
         self._failed = False
         self._stop = threading.Event()
@@ -77,13 +79,13 @@ class Poller:
             self._thread.join(timeout=2.0)
 
     def _run(self):
-        from gi.repository import GLib  # imported late: keeps client importable headless
-
         tick = 0
         while not self._stop.is_set():
             tick += 1
             hot = self.grid_on and self._has_data and not self._failed
-            is_fast = hot and (tick - 1) % self.every == 0
+            # the TUI's cadence: a full collect when (tick-1) % every == 0,
+            # metrics-only fast ticks in between
+            is_fast = hot and (tick - 1) % self.every != 0
             self._stop.wait(self.fast if hot else self.base)
             try:
                 if is_fast:
@@ -92,10 +94,17 @@ class Poller:
                     st, sl, m = self.client.collect()
                 self._failed = False
                 if is_fast:
-                    GLib.idle_add(self.on_fast, m)
+                    self._emit(self.on_fast, m)
                 else:
                     self._has_data = True
-                    GLib.idle_add(self.on_full, st, sl, m)
+                    self._emit(self.on_full, st, sl, m)
             except BasaltError as e:
                 self._failed = True
-                GLib.idle_add(self.on_error, str(e))
+                self._emit(self.on_error, str(e))
+
+    def _emit(self, fn, *args):
+        if self._dispatch is not None:
+            self._dispatch(fn, *args)
+            return
+        from gi.repository import GLib  # imported late: keeps client importable headless
+        GLib.idle_add(fn, *args)
