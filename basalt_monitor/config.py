@@ -17,3 +17,8 @@ FAST_TICK = 0.1
 STATE_FILE = os.path.join(os.environ.get("XDG_STATE_HOME") or
                           os.path.expanduser("~/.local/state"),
                           "basalt-monitor", "state.json")
+
+# the device's connection conf (url + api key), 0600 — see conf.py
+CONF_FILE = os.path.join(os.environ.get("XDG_CONFIG_HOME") or
+                         os.path.expanduser("~/.config"),
+                         "basalt-monitor", "config.json")

@@ -1,6 +1,9 @@
 """Entry point: python -m basalt_monitor [--url] [--key-file] [--probe].
 
---probe fetches one snapshot and prints a summary — the headless check the
+The connection lives in this device's conf (~/.config/basalt-monitor/
+config.json, written by the window's connect dialog); --url and
+--key-file override it for one run without touching the conf.  --probe
+fetches one snapshot and prints a summary — the headless check the
 TUIs' --once plays for the GUI.
 """
 from __future__ import annotations
@@ -8,7 +11,7 @@ from __future__ import annotations
 import argparse
 import sys
 
-from .config import DEF_KEY_FILE, DEF_URL
+from . import conf
 
 
 def read_key(path: str) -> str:
@@ -39,19 +42,32 @@ def probe(base: str, key: str) -> int:
     return 0
 
 
+def resolve(a) -> tuple[str, str]:
+    """CLI beats the saved conf; empty strings mean "not configured"."""
+    saved = conf.load()
+    url = a.url or saved["url"]
+    key = read_key(a.key_file) if a.key_file else saved["key"]
+    return url, key
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="basalt-monitor",
                                  description="GTK4 desktop monitor for the Basalt engine.")
-    ap.add_argument("--url", default=DEF_URL, help=f"server base url (default {DEF_URL})")
-    ap.add_argument("--key-file", default=DEF_KEY_FILE,
-                    help=f"api key file (default {DEF_KEY_FILE})")
+    ap.add_argument("--url", default=None,
+                    help="server base url (default: the saved connection)")
+    ap.add_argument("--key-file", default=None,
+                    help="read the api key from this file (default: the saved key)")
     ap.add_argument("--probe", action="store_true",
                     help="fetch one snapshot, print a summary and exit")
     a = ap.parse_args(argv)
+    url, key = resolve(a)
     if a.probe:
-        return probe(a.url, read_key(a.key_file))
+        if not url or not key:
+            sys.exit("basalt-monitor: no connection configured — pass "
+                     "--url and --key-file, or connect in the GUI first")
+        return probe(url, key)
     from .window import run_app
-    return run_app(a.url, read_key(a.key_file))
+    return run_app(url, key)
 
 
 if __name__ == "__main__":

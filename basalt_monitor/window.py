@@ -123,10 +123,11 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Gdk", "4.0")
 from gi.repository import Gdk, Gio, Gtk  # noqa: E402
 
+from . import conf
 from . import palette as P
 from . import state
-from .client import BasaltClient, Poller
-from .config import APP_ID
+from .client import BasaltClient, BasaltError, Poller
+from .config import APP_ID, DEF_URL
 from .mapview import ExpertMap
 from .panels import BottomPanel
 from .status import StatusSection
@@ -143,6 +144,92 @@ banner {{ margin: 0; }}
 
 # the TUI's footer names for the four bottom views
 VIEW_NAMES = ("recents", "stats", "slots", "hardware")
+
+
+class ConnectDialog(Gtk.Dialog):
+    """Modal url + key entry.  Connect dials the engine before the pair
+    is kept, so a typo never becomes the saved connection.  first=True
+    marks the startup dialog — cancelling it ends the run."""
+
+    def __init__(self, win: "MonitorWindow", first: bool):
+        super().__init__(transient_for=win, modal=True, title="Connect")
+        self._win = win
+        self._first = first
+        self.set_default_size(460, -1)
+
+        box = self.get_content_area()
+        box.set_orientation(Gtk.Orientation.VERTICAL)
+        box.set_spacing(8)
+        box.set_margin_top(14)
+        box.set_margin_bottom(10)
+        box.set_margin_start(14)
+        box.set_margin_end(14)
+
+        box.append(Gtk.Label(xalign=0, label="Server url"))
+        self._url = Gtk.Entry()
+        self._url.set_text(win.conn_url or DEF_URL)
+        self._url.set_activates_default(True)
+        box.append(self._url)
+
+        box.append(Gtk.Label(xalign=0, label="API key"))
+        self._key = Gtk.Entry()
+        self._key.set_text(win.conn_key)   # hidden; "show key" reveals it
+        self._key.set_visibility(False)
+        self._key.set_activates_default(True)
+        box.append(self._key)
+
+        show = Gtk.CheckButton(label="show key")
+        show.connect("toggled",
+                     lambda b: self._key.set_visibility(b.get_active()))
+        box.append(show)
+
+        self._err = Gtk.Label(xalign=0, wrap=True)
+        self._err.add_css_class("err")
+        self._err.set_visible(False)
+        box.append(self._err)
+
+        self.add_button("Cancel", Gtk.ResponseType.CANCEL)
+        self.add_button("Connect", Gtk.ResponseType.OK)
+        self.set_default_response(Gtk.ResponseType.OK)
+        self.connect("response", self._on_response)
+        self.connect("close-request", self._on_wm_close)
+
+    def _on_wm_close(self, _dlg):
+        """The window manager (or Escape) closed it: same as cancelling."""
+        self._win._dlg = None
+        if self._first:
+            self._win.close()
+        return False            # the default handler destroys it
+
+    def _on_response(self, dlg, resp):
+        if resp != Gtk.ResponseType.OK:
+            self._close(dlg)
+            if self._first:
+                self._win.close()   # nothing to dial: the run is over
+            return
+        url = self._url.get_text().strip()
+        key = self._key.get_text().strip()
+        if not url or not key:
+            self._fail("Enter the server url and the API key.")
+            return
+        try:
+            BasaltClient(url, key).get("/v1/status")
+        except BasaltError as e:
+            self._fail(f"Engine not reachable: {e}")
+            return
+        conf.save(url, key)
+        self._win._connected(url, key)
+        self._close(dlg)
+
+    def _close(self, dlg):
+        """Gone for good: forget it on the window first — GTK4 emits the
+        widget's destroy signal only at disposal, too late to matter."""
+        self._win._dlg = None
+        dlg.destroy()
+
+    def _fail(self, msg):
+        self._err.set_text(msg)
+        self._err.set_visible(True)
 
 
 class MonitorWindow(Gtk.ApplicationWindow):
@@ -177,17 +264,19 @@ class MonitorWindow(Gtk.ApplicationWindow):
         self.footer.add_css_class("dim")
         root.append(self.footer)
 
-        self.poller = Poller(BasaltClient(url, key),
-                             self._on_full, self._on_fast, self._on_error)
+        self.conn_url, self.conn_key = url, key
+        self.poller: Poller | None = None
+        self._dlg: ConnectDialog | None = None
 
         # the TUI's keys and its state file: apply saved toggles, then bind
         saved = state.load()
         self._grid = bool(saved["grid"])
         self._n_recent = saved["recent"] if saved["recent"] in (5, 10, 20) else 5
         self.map_area.set_visible(self._grid)
-        self.poller.grid_on = self._grid
         self.bottom.set_recent(self._n_recent)
         self.set_view(saved["view"] if saved["view"] in (0, 1, 2, 3) else 0)
+        if url and key:
+            self.poller = self._new_poller()   # a seeded pair dials at once
 
         keyctl = Gtk.EventControllerKey()
         keyctl.connect("key-pressed", self._on_key)
@@ -207,17 +296,41 @@ class MonitorWindow(Gtk.ApplicationWindow):
         self.map_area.set_still(
             not self._settings.get_boolean("enable-animations"))
 
+    def _new_poller(self) -> Poller:
+        p = Poller(BasaltClient(self.conn_url, self.conn_key),
+                   self._on_full, self._on_fast, self._on_error)
+        p.grid_on = self._grid
+        return p
+
+    def _connected(self, url: str, key: str):
+        """The dialog's Connect succeeded: keep the pair, (re)start polling."""
+        self.conn_url, self.conn_key = url, key
+        if self.poller is not None:
+            self.poller.stop()
+        self.poller = self._new_poller()
+        self.poller.start()
+        self.banner.set_visible(False)
+
+    def _open_connect(self):
+        """Open (or raise) the connect dialog, prefilled with the last
+        pair — or the built-in default url when there never was one."""
+        if self._dlg is not None:
+            self._dlg.present()
+            return
+        self._dlg = ConnectDialog(self, first=self.poller is None)
+        self._dlg.present()
+
     def set_view(self, n: int):
         """Bottom block 1-4; view 4 takes over the top gpu/host rows (the TUI)."""
         self.bottom.set_view(n)
         self.status.set_detail_visible(n != 3)
         self._update_footer()
 
-    # --- keys (the TUI's: q quit · g grid · r requests · 1-4 view) ---
+    # --- keys (the TUI's q/g/r/1-4, plus c connect for this device's conf) ---
 
     def _update_footer(self):
         self.footer.set_text(
-            "q quit · g grid " + ("on" if self._grid else "off")
+            "q quit · c connect · g grid " + ("on" if self._grid else "off")
             + f" · r requests {self._n_recent}"
             + f" · view {self.bottom.view + 1}/4"
             + f" {VIEW_NAMES[self.bottom.view]}")
@@ -225,6 +338,8 @@ class MonitorWindow(Gtk.ApplicationWindow):
     def _on_key(self, _ctl, keyval, _code, _state) -> bool:
         if keyval in (Gdk.KEY_q, Gdk.KEY_Q):
             self.close()
+        elif keyval in (Gdk.KEY_c, Gdk.KEY_C):
+            self._open_connect()
         elif keyval == Gdk.KEY_g:
             self._grid = not self._grid
             self.map_area.set_visible(self._grid)
@@ -263,10 +378,14 @@ class MonitorWindow(Gtk.ApplicationWindow):
 
     def present(self):
         super().present()
-        self.poller.start()
+        if self.poller is not None:
+            self.poller.start()
+        elif self._dlg is None:
+            self._open_connect()   # nothing seeded: ask for the pair
 
     def hide(self):
-        self.poller.stop()
+        if self.poller is not None:
+            self.poller.stop()
         super().hide()
 
 
