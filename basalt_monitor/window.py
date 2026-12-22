@@ -1,7 +1,79 @@
-"""The application window: status on top, the experts map, the bottom block.
+"""The application window: header, Strata's hero row, the bottom.
 
-Mirrors basalt-monitor.py's layout: header/kv/gpu/host/experts rows, the
-grid behind g, the bottom block's four views (1-4) and the key footer.
+Layout: the header strip, the hero (decode, prefill, the experts' map),
+the bottom block's four views (1-4) and the key footer.  The hero's
+charts read the engine's own history; the fast tick moves the map alone.
+"""
+from __future__ import annotations
+
+import gi
+gi.require_version("Gtk", "4.0")
+gi.require_version("Gdk", "4.0")
+from gi.repository import Gdk, Gio, Gtk  # noqa: E402
+
+from . import conf
+from . import palette as P
+from . import state
+from .client import BasaltClient, BasaltError, Poller
+from .config import APP_ID, DEF_URL
+from .panels import BottomPanel
+from .status import HeroRow, StatusSection
+
+CSS = f"""
+window, .root {{ background: {P.BG}; }}
+label {{ color: {P.FG}; }}
+.dim {{ color: {P.FG3}; }}
+.hdr {{ font-weight: bold; }}
+.mono {{ font-family: monospace; }}
+.err {{ color: {P.ERR}; font-weight: bold; }}
+.card {{
+  background: {P.SURFACE};
+  border: 1px solid {P.LINE};
+  border-radius: 12px;
+  padding: 10px 12px;
+}}
+.card-title {{ font-weight: bold; font-size: 11px; }}
+.t-cyan {{ color: {P.PANEL_CYAN}; }}
+.t-violet {{ color: {P.PANEL_VIOLET}; }}
+.t-amber {{ color: {P.PANEL_AMBER}; }}
+.t-green {{ color: {P.CHART_GREEN}; }}
+.big {{ font-size: 40px; font-weight: bold; }}
+.spark {{ font-family: monospace; font-size: 13px; }}
+/* .meter overrides the GTK theme (Breeze draws borders + gradient images
+   on progressbar parts; equal-or-higher specificity + APPLICATION priority
+   wins the cascade and kills them) */
+progressbar.meter {{ padding: 0; min-height: 8px; }}
+progressbar.meter trough {{
+  min-height: 8px; border: none; border-radius: 4px;
+  background-color: {P.RAISED}; background-image: none;
+}}
+progressbar.meter progress {{
+  min-height: 8px; margin: 0; border: none; border-radius: 4px;
+  background-image: none; box-shadow: none;
+}}
+progressbar.m-cyan progress {{ background-color: {P.PANEL_CYAN}; }}
+progressbar.m-amber progress {{ background-color: {P.PANEL_AMBER}; }}
+progressbar.m-green progress {{ background-color: {P.CHART_GREEN}; }}
+progressbar.m-dim progress {{ background-color: {P.FG3}; }}
+.host-sep {{ background-color: {P.LINE}; min-height: 1px; }}
+
+/* --- the hero row (app.css .hero rules) --- */
+.bp-hero-k {{
+  font-family: monospace; font-size: 11px; font-weight: 500;
+  color: {P.FG2}; letter-spacing: 1.3px;
+}}
+.bp-hero-kq {{ font-size: 12px; color: {P.FG3}; }}
+.bp-hero-v {{
+  font-family: monospace; font-size: 56px; font-weight: 500;
+  color: {P.FG};
+}}
+.bp-hero-u {{ font-family: monospace; font-size: 14px; color: {P.FG3}; }}
+.bp-hero-un {{ font-size: 14px; color: {P.FG3}; }}
+.bp-hero-s {{ font-size: 12px; color: {P.FG3}; }}
+.bp-hero-tk {{ font-family: monospace; font-size: 12px; color: {P.FG3}; }}
+.bp-hero-key {{ font-size: 12px; color: {P.FG3}; }}
+.bp-leg-k {{ font-size: 12px; color: {P.FG3}; }}
+.bp-leg-b {{ font-family: monospace; font-size: 12px; color: {P.FG2}; }}
 
 /* --- the bottom block: Strata's four views (app.css bottom rules) --- */
 .bp-page {{ padding: 10px 2px 18px; }}
@@ -116,31 +188,6 @@ grid behind g, the bottom block's four views (1-4) and the key footer.
   color: {P.FG};
 }}
 """
-from __future__ import annotations
-
-import gi
-gi.require_version("Gtk", "4.0")
-gi.require_version("Gdk", "4.0")
-from gi.repository import Gdk, Gio, Gtk  # noqa: E402
-
-from . import conf
-from . import palette as P
-from . import state
-from .client import BasaltClient, BasaltError, Poller
-from .config import APP_ID, DEF_URL
-from .mapview import ExpertMap
-from .panels import BottomPanel
-from .status import StatusSection
-
-CSS = f"""
-window, .root {{ background: {P.BG}; }}
-label {{ color: {P.FG}; }}
-.dim {{ color: {P.FG3}; }}
-.hdr {{ font-weight: bold; }}
-.mono {{ font-family: monospace; }}
-.err {{ color: {P.ERR}; font-weight: bold; }}
-banner {{ margin: 0; }}
-"""
 
 # the TUI's footer names for the four bottom views
 VIEW_NAMES = ("recents", "stats", "slots", "hardware")
@@ -235,15 +282,15 @@ class ConnectDialog(Gtk.Dialog):
 class MonitorWindow(Gtk.ApplicationWindow):
     def __init__(self, app: Gtk.Application, url: str, key: str):
         super().__init__(application=app, title="Basalt monitor")
-        self.set_default_size(1100, 780)
+        self.set_default_size(1100, 1000)
         self.set_icon_name("basalt-monitor")
 
-        root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
         root.add_css_class("root")
-        root.set_margin_top(10)
-        root.set_margin_bottom(8)
-        root.set_margin_start(14)
-        root.set_margin_end(14)
+        root.set_margin_top(12)
+        root.set_margin_bottom(10)
+        root.set_margin_start(16)
+        root.set_margin_end(16)
         self.set_child(root)
 
         self.banner = Gtk.Label(xalign=0, wrap=True)
@@ -254,8 +301,9 @@ class MonitorWindow(Gtk.ApplicationWindow):
         self.status = StatusSection()
         root.append(self.status)
 
-        self.map_area = ExpertMap()
-        root.append(self.map_area)
+        self.hero = HeroRow()
+        root.append(self.hero)
+        self.map_area = self.hero.map   # g hides it, reduced motion stills it
 
         self.bottom = BottomPanel()
         root.append(self.bottom)
@@ -321,9 +369,8 @@ class MonitorWindow(Gtk.ApplicationWindow):
         self._dlg.present()
 
     def set_view(self, n: int):
-        """Bottom block 1-4; view 4 takes over the top gpu/host rows (the TUI)."""
+        """Bottom block 1-4; view 4 (hardware) carries the gpu rows."""
         self.bottom.set_view(n)
-        self.status.set_detail_visible(n != 3)
         self._update_footer()
 
     # --- keys (the TUI's q/g/r/1-4, plus c connect for this device's conf) ---
@@ -364,8 +411,8 @@ class MonitorWindow(Gtk.ApplicationWindow):
     def _on_full(self, st, sl, m):
         self.banner.set_visible(False)
         self.status.update(st, sl, m)
+        self.hero.update(st, sl, m)          # feeds the map too
         self.bottom.update(st, sl, m)
-        self.map_area.feed(m.get("experts_map"))
 
     def _on_fast(self, m):
         self.map_area.feed(m.get("experts_map"))   # only the map may move
