@@ -5,6 +5,8 @@ from __future__ import annotations
 BG = "#090B0D"        # --basalt-950
 SURFACE = "#0C0F12"   # --basalt-900
 RAISED = "#1E252B"    # --basalt-700
+BASALT_800 = "#12161A"  # --basalt-800: chart troughs, map stones
+BASALT_500 = "#56616C"  # --basalt-500: slot ticks, power-limit dashes
 LINE = "#1A2026"
 LINE_SOFT = "#14191E"
 
@@ -17,12 +19,17 @@ ACCENT = "#FF7A3D"
 WARN = "#E9C341"      # --sulfur, also the SSD tier
 ERR = "#D93A5B"       # --garnet
 OK = "#A3B84B"        # --olivine
+GLASS = "#6E9CC9"     # --glass: KV-cache segments
 
 # expert tiers (app.css --t-*)
 TIER = {0: "#C2CAD0", 1: "#9A86E0", 2: "#5E6A75", 3: WARN}
 # tier cell fills for the map's stone pass
 TIER_MAP_FILL = {0: "#C2CAD0", 1: "#9A86E0", 2: "#12161A", 3: "#12161A"}
 TIER_MAP_STROKE = {0: None, 1: None, 2: "#56616C", 3: "#56616C"}
+# rgba(154,164,173, α) composited over SURFACE: the tokens chart's read bars
+# (.5) and its legend swatch (.6) — cairo has no alpha in hex markup
+GREY_50 = "#535A60"
+GREY_60 = "#61686F"
 
 # the ember ramp (console-kit.js HEAT stops, 0..1)
 HEAT_STOPS = [

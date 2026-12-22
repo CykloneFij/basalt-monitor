@@ -2,6 +2,119 @@
 
 Mirrors basalt-monitor.py's layout: header/kv/gpu/host/experts rows, the
 grid behind g, the bottom block's four views (1-4) and the key footer.
+
+/* --- the bottom block: Strata's four views (app.css bottom rules) --- */
+.bp-page {{ padding: 10px 2px 18px; }}
+.bp-h3, .bp-h4 {{
+  font-family: monospace; font-size: 11px; font-weight: 500;
+  color: {P.FG2}; letter-spacing: 1.3px;
+}}
+.bp-h3-s, .bp-h4-s {{ font-size: 12px; color: {P.FG3}; }}
+/* tables (app.css th/td) */
+.bp-th {{
+  font-size: 12px; color: {P.FG3}; padding: 6px 12px 8px 0;
+}}
+.bp-th-r {{
+  font-size: 12px; color: {P.FG3}; padding: 6px 0 8px 12px;
+}}
+.bp-th-l {{ font-size: 12px; color: {P.FG3}; padding-bottom: 8px; }}
+.bp-td {{
+  font-family: monospace; font-size: 13px; color: {P.FG};
+  padding: 9px 12px 9px 0; border-top: 1px solid {P.LINE_SOFT};
+}}
+.bp-td-r {{ padding: 9px 0 9px 12px; }}
+.bp-td-name {{
+  font-size: 13px; color: {P.FG};
+  padding: 10px 0; border-top: 1px solid {P.LINE_SOFT};
+}}
+.bp-live {{ color: {P.ACCENT}; }}
+.bp-warn {{ color: {P.WARN}; }}
+.bp-err {{ color: {P.ERR}; }}
+.bp-qnone {{ font-size: 12px; color: {P.FG3}; padding: 2px 0; }}
+.bp-qsum {{ font-family: monospace; font-size: 12px; color: {P.FG2}; }}
+.bp-empty {{ padding: 20px 0; color: {P.FG3}; }}
+/* key/value rows (.kv): tight in the slot sections, looser in stats */
+.bp-kvs .bp-kv {{ padding: 1px 0; min-height: 17px; }}
+.bp-stats-col .bp-kv {{ padding: 3px 0; min-height: 18px; }}
+.bp-kv-k {{ font-size: 13px; color: {P.FG3}; }}
+.bp-kv-v {{ font-family: monospace; font-size: 13px; color: {P.FG}; }}
+.bp-u {{ font-size: 12px; margin-left: 6px; }}
+/* stats: the tokens chart's legend and ticks */
+.bp-lg {{ font-size: 12px; color: {P.FG3}; }}
+.bp-sw {{ min-width: 8px; min-height: 8px; border-radius: 2px; }}
+.bp-sw-read {{ background-color: {P.GREY_60}; }}
+.bp-sw-gen {{ background-color: {P.ACCENT}; }}
+.bp-tick {{ font-family: monospace; font-size: 12px; color: {P.FG3}; }}
+/* slots: card heads, sections, figures */
+.bp-chead {{
+  font-family: monospace; font-size: 12px; color: {P.FG3};
+  padding-bottom: 10px; border-bottom: 1px solid {P.LINE_SOFT};
+}}
+.bp-chead-b {{ font-size: 14px; font-weight: 500; color: {P.FG}; }}
+.bp-chead-hot {{ color: {P.ACCENT}; }}
+.bp-secs {{ padding-top: 10px; }}
+.bp-quarter .bp-secs {{ padding-top: 8px; }}
+.bp-big-b {{
+  font-family: monospace; font-size: 13px; font-weight: 500;
+  color: {P.FG};
+}}
+.bp-xl {{
+  font-family: monospace; font-size: 64px; font-weight: 500;
+  letter-spacing: -2.9px; color: {P.FG};
+}}
+.bp-half .bp-xl {{ font-size: 24px; letter-spacing: -0.5px; }}
+.bp-quarter .bp-xl {{ font-size: 13px; letter-spacing: 0; }}
+.bp-xl-hot {{ color: {P.ACCENT}; }}
+.bp-small {{ font-family: monospace; font-size: 14px; color: {P.FG3}; margin-left: 8px; }}
+.bp-quarter .bp-small {{ font-size: 12px; margin-left: 4px; }}
+.bp-idle .bp-xl, .bp-idle .bp-big-b, .bp-idle .bp-kv-v {{ color: {P.FG2}; }}
+.bp-sdown .bp-xl {{ font-size: 13px; letter-spacing: 0; color: {P.FG3}; }}
+.bp-sdown .bp-small {{ font-size: 12px; margin-left: 4px; }}
+.bp-sdown .bp-big-b {{ color: {P.FG3}; }}
+.bp-sidle-b {{ font-weight: bold; color: {P.FG}; }}
+/* dense slot rows (.rw) */
+.bp-rw {{ min-height: 40px; border-top: 1px solid {P.LINE_SOFT}; }}
+.bp-rw-h {{ min-height: 26px; border-top: 0; }}
+.bp-rw-nm, .bp-rw-api {{
+  font-size: 13px; font-weight: 500; color: {P.FG};
+}}
+.bp-rw-u {{ font-size: 13px; color: {P.FG3}; }}
+.bp-rw-hot {{ font-size: 13px; font-weight: 500; color: {P.ACCENT}; }}
+.bp-rw-rate {{
+  font-family: monospace; font-size: 13px; font-weight: 500;
+  color: {P.ACCENT};
+}}
+.bp-idle .bp-rw-nm, .bp-idle .bp-rw-api, .bp-idle .bp-rw-u,
+.bp-idle .bp-rw-rate {{ color: {P.FG3}; }}
+/* hardware: GPU cards, the table, the system column */
+.bp-gn {{ font-size: 14px; font-weight: 500; color: {P.FG}; }}
+.bp-gm {{ font-family: monospace; font-size: 12px; color: {P.FG3}; }}
+.bp-gm-b {{
+  font-family: monospace; font-size: 13px; font-weight: 500;
+  color: {P.FG};
+}}
+.bp-gfoot {{ font-family: monospace; font-size: 12px; color: {P.FG3}; }}
+.bp-sb-k {{ font-size: 12px; color: {P.FG2}; }}
+.bp-sb-st {{ font-family: monospace; font-size: 12px; color: {P.FG3}; }}
+.bp-sb-num {{
+  font-family: monospace; font-size: 13px; font-weight: 500;
+  color: {P.FG};
+}}
+.bp-cell-k {{ font-size: 12px; color: {P.FG3}; }}
+.bp-cell-v {{
+  font-family: monospace; font-size: 13px; font-weight: 500;
+  color: {P.FG};
+}}
+.bp-ccd, .bp-ccd-k {{ font-family: monospace; font-size: 12px; color: {P.FG3}; }}
+.bp-ccd-b {{
+  font-family: monospace; font-size: 12px; font-weight: 500;
+  color: {P.FG};
+}}
+.bp-srow, .bp-srow-k {{ font-family: monospace; font-size: 12px; color: {P.FG3}; }}
+.bp-srow-b {{
+  font-family: monospace; font-size: 12px; font-weight: 500;
+  color: {P.FG};
+}}
 """
 from __future__ import annotations
 
@@ -29,7 +142,7 @@ banner {{ margin: 0; }}
 """
 
 # the TUI's footer names for the four bottom views
-VIEW_NAMES = ("recents", "totals", "slots", "hardware")
+VIEW_NAMES = ("recents", "stats", "slots", "hardware")
 
 
 class MonitorWindow(Gtk.ApplicationWindow):
