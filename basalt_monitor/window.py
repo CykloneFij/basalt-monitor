@@ -7,11 +7,12 @@ from __future__ import annotations
 
 import gi
 gi.require_version("Gtk", "4.0")
-from gi.repository import Gtk  # noqa: E402
+from gi.repository import Gio, Gtk  # noqa: E402
 
 from . import palette as P
 from .client import BasaltClient, Poller
 from .config import APP_ID
+from .mapview import ExpertMap
 from .status import StatusSection
 
 CSS = f"""
@@ -46,10 +47,7 @@ class MonitorWindow(Gtk.ApplicationWindow):
         self.status = StatusSection()
         root.append(self.status)
 
-        # placeholders until their milestones land
-        self.map_area = Gtk.Label(label="experts map — next milestone", wrap=True)
-        self.map_area.add_css_class("dim")
-        self.map_area.set_vexpand(True)
+        self.map_area = ExpertMap()
         root.append(self.map_area)
 
         self.bottom = Gtk.Label(label="bottom block — next milestone")
@@ -62,15 +60,30 @@ class MonitorWindow(Gtk.ApplicationWindow):
 
         self.poller = Poller(BasaltClient(url, key),
                              self._on_full, self._on_fast, self._on_error)
+        self.poller.grid_on = True   # the map is the point; g toggles it (milestone 5)
+
+        # reduced motion (GNOME's enable-animations): still frames only
+        try:
+            self._settings = Gio.Settings.new("org.gnome.desktop.interface")
+            self._apply_motion()
+            self._settings.connect("changed::enable-animations",
+                                   lambda *_: self._apply_motion())
+        except Exception:
+            self._settings = None
+
+    def _apply_motion(self):
+        self.map_area.set_still(
+            not self._settings.get_boolean("enable-animations"))
 
     # --- poller callbacks (already on the GTK thread) ---
 
     def _on_full(self, st, sl, m):
         self.banner.set_visible(False)
         self.status.update(st, sl, m)
+        self.map_area.feed(m.get("experts_map"))
 
     def _on_fast(self, m):
-        pass  # only the map may move — milestone 3
+        self.map_area.feed(m.get("experts_map"))   # only the map may move
 
     def _on_error(self, message):
         self.banner.set_text(f"! {message} — retrying")

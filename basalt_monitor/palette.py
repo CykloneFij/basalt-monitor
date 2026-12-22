@@ -40,3 +40,19 @@ PANEL_CYAN = "#22d3ee"
 PANEL_VIOLET = "#a78bfa"
 PANEL_AMBER = "#fbbf24"
 CHART_GREEN = "#00d75f"
+
+
+def hex_rgb(s: str):
+    """A #rrggbb string → (r, g, b) floats 0..1."""
+    s = s.lstrip("#")
+    return tuple(int(s[i:i + 2], 16) / 255 for i in (0, 2, 4))
+
+
+def heat_at(t: float):
+    """console-kit's heatAt: a position on the ember ramp → (r, g, b) floats 0..1."""
+    t = min(1.0, max(0.0, t))
+    i = next((k for k, s in enumerate(HEAT_STOPS) if s[0] >= t), len(HEAT_STOPS) - 1)
+    b = HEAT_STOPS[max(1, i)]
+    a = HEAT_STOPS[max(0, i - 1)]
+    f = 0.0 if b[0] == a[0] else (t - a[0]) / (b[0] - a[0])
+    return tuple((ca + (cb - ca) * f) / 255 for ca, cb in zip(a[1], b[1]))
