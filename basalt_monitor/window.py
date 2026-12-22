@@ -36,6 +36,7 @@ class MonitorWindow(Gtk.ApplicationWindow):
     def __init__(self, app: Gtk.Application, url: str, key: str):
         super().__init__(application=app, title="Basalt monitor")
         self.set_default_size(1100, 780)
+        self.set_icon_name("basalt-monitor")
 
         root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
         root.add_css_class("root")

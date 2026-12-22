@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Basalt Monitor
+Comment=Live monitor for the Basalt engine
+Exec=basalt-monitor
+Icon=basalt-monitor
+Terminal=false
+Categories=System;
+Keywords=basalt;llm;engine;monitor;
+StartupNotify=true
