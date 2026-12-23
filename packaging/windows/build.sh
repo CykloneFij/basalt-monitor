@@ -21,6 +21,11 @@ python -m PyInstaller --noconfirm --clean packaging/windows/basalt-monitor.spec
 # GTK's DLLs are dlopened at runtime, so PyInstaller's static analysis
 # never sees them: walk the dependency closure ourselves, next to the exe.
 SEEDS=$(ls "$BIN"/libgtk-4.dll "$BIN"/libgirepository*.dll 2>/dev/null || true)
+echo "SEEDS: $SEEDS"
+echo "--- bin gtk listing ---"
+ls "$BIN" | grep -iE "^libgtk|^libgirepo" | head -6
+echo "--- bundled typelibs (gtk?) ---"
+ls "dist/$NAME/_internal/girepository-1.0" 2>/dev/null | grep -iE "^gtk|^gdk" | head -4
 python packaging/windows/collect_dlls.py "dist/$NAME" $SEEDS
 
 # health check inside the frozen bundle: gi + Gtk 4 + cairo must import
