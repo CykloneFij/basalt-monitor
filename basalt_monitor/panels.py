@@ -1312,12 +1312,12 @@ def _gpu_detail(g) -> Gtk.Grid:
         when(sm, ["SM clock", (fmt(sm), "MHz")]),
         when(mem, ["Memory clock", (fmt(mem), "MHz")]),
         (["PCIe link", lk] if lk else None),
-        when(h2d, ["Host → GPU", (f"{h2d}", "GB/s")]),
         ["Traffic in", _mb(g.get("pcie_rx_mb"))],
         ["Traffic out", _mb(g.get("pcie_tx_mb"))],
+        when(h2d, ["Host → GPU", (f"{h2d}", "GB/s")]),
         when(held, ["Experts held", fmt(held)]),
         when(thr, ["Throttling", thr or "None"]),
-    ])
+    ], 5)
 
 
 def _gpu_foot(g) -> str:
