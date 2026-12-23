@@ -11,11 +11,14 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Gdk", "4.0")
 from gi.repository import Gdk, Gio, GLib, Gtk  # noqa: E402
 
+import time
+
 from . import conf
+from . import laststate
 from . import palette as P
 from . import state
 from .client import BasaltClient, BasaltError, Poller
-from .config import APP_ID, DEF_URL
+from .config import APP_ID, CACHE_EVERY, DEF_URL
 from .opencode import AgentPoller
 from .panels import BottomPanel
 from .status import HeroRow, StatusSection
@@ -318,6 +321,11 @@ class MonitorWindow(Gtk.ApplicationWindow):
         self.conn_url, self.conn_key = url, key
         self.poller: Poller | None = None
         self._dlg: ConnectDialog | None = None
+        # offline last-stats cache (M12): replay once per run, save throttled
+        self._replayed = False
+        self._replaying = False
+        self._cache_at = 0.0
+        self._last_full = None
 
         # the TUI's keys and its state file: apply saved toggles, then bind
         saved = state.load()
@@ -407,6 +415,8 @@ class MonitorWindow(Gtk.ApplicationWindow):
     def _on_close_request(self, _win):
         state.save({"view": self.bottom.view, "grid": self._grid,
                     "recent": self._n_recent})
+        if self._last_full is not None:
+            laststate.save(self._last_full)
         return False   # not blocked; the window closes
 
     # --- poller callbacks (already on the GTK thread) ---
@@ -416,11 +426,30 @@ class MonitorWindow(Gtk.ApplicationWindow):
         self.status.update(st, sl, m)
         self.hero.update(st, sl, m)          # feeds the map too
         self.bottom.update(st, sl, m)
+        if not self._replaying:             # cached data never re-caches
+            self._last_full = (st, sl, m)
+            now = time.time()
+            if now - self._cache_at >= CACHE_EVERY:
+                self._cache_at = now
+                laststate.save((st, sl, m))
 
     def _on_fast(self, m):
         self.map_area.feed(m.get("experts_map"))   # only the map may move
 
     def _on_error(self, message):
+        if not self._replayed:
+            self._replayed = True
+            cached = laststate.load()
+            if cached is not None:
+                ts, payload = cached
+                self._replaying = True
+                self._on_full(*payload)      # the live path, cached data
+                self._replaying = False
+                hhmm = time.strftime("%H:%M", time.localtime(ts))
+                self.banner.set_text(f"! {message} — retrying · last "
+                                     f"stats from {hhmm} ({laststate.age(ts)})")
+                self.banner.set_visible(True)
+                return
         self.banner.set_text(f"! {message} — retrying")
         self.banner.set_visible(True)
 

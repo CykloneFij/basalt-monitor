@@ -22,3 +22,9 @@ STATE_FILE = os.path.join(os.environ.get("XDG_STATE_HOME") or
 CONF_FILE = os.path.join(os.environ.get("XDG_CONFIG_HOME") or
                          os.path.expanduser("~/.config"),
                          "basalt-monitor", "config.json")
+
+# the offline last-stats cache (M12) — same dir as STATE_FILE, and the
+# throttled save interval: the last write is always < CACHE_EVERY s old
+# when the app quits or the engine drops.
+LAST_FILE = os.path.join(os.path.dirname(STATE_FILE), "last-stats.json")
+CACHE_EVERY = 5.0
