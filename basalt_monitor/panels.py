@@ -435,10 +435,10 @@ class StatsPage(Gtk.Box):
         # the two fixed columns: last/best + cache, then the totals
         self._col2 = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14)
         self._col2.add_css_class("bp-stats-col")
-        self._col2.set_size_request(260, -1)
+        self._col2.set_size_request(230, -1)
         self._col3 = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14)
         self._col3.add_css_class("bp-stats-col")
-        self._col3.set_size_request(260, -1)
+        self._col3.set_size_request(180, -1)
         # one row, so the chart flexes to the tallest column's height
         # and its bottom lines up with the columns' in every state
         row = Gtk.Grid()
@@ -911,12 +911,9 @@ class SlotsPage(Gtk.Box):
         grid.add_css_class("bp-secs")
         grid.set_column_homogeneous(True)
         grid.set_column_spacing(36 if size == "full" else 20)
-        j = 0
-        for w in (X["request"], X["context"], X["drafting"], X["experts"]):
+        for j, w in enumerate((X["request"], X["context"], X["drafting"],
+                               X["experts"])):
             grid.attach(w, j, 0, 1, 1)
-            j += 1
-        if size == "full":
-            grid.attach(X["history"], j, 0, 1, 1)
         card.append(grid)
         if size != "quarter":
             strip = SlotStrip()
@@ -1071,25 +1068,8 @@ class SlotsPage(Gtk.Box):
         else:
             experts.append(_fig_row("-", "", fig=True))
 
-        # --- the recent requests, on the full card only
-        history = None
-        if size == "full":
-            history = Gtk.Box(orientation=Gtk.Orientation.VERTICAL,
-                              spacing=6)
-            history.append(_h4("Recent"))
-            if ml[:6]:
-                history.append(_table(
-                    [("Time", False), ("Endpoint", False),
-                     ("Out", True), ("tok/s", True)],
-                    [[clock(r.get("time")), (ep(r.get("path")), "dim"),
-                      fmt(r.get("output_tokens")),
-                      f"{r['decode_tok_s']:.1f}"
-                      if is_num(r.get("decode_tok_s")) else "-"]
-                     for r in ml[:6]]))
-            else:
-                history.append(_lbl("None yet", "dim"))
         return {"request": req, "context": ctx, "drafting": drafting,
-                "experts": experts, "history": history, "where": where}
+                "experts": experts, "where": where}
 
 
 # -------------------------------------------------------------- hardware --
