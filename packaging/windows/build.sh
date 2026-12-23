@@ -24,7 +24,12 @@ SEEDS=$(ls "$BIN"/libgtk-4.dll "$BIN"/libgirepository*.dll 2>/dev/null || true)
 python packaging/windows/collect_dlls.py "dist/$NAME" $SEEDS
 
 # health check inside the frozen bundle: gi + Gtk 4 + cairo must import
-"dist/$NAME/basalt-monitor.exe" --selftest
+echo "--- bundle layout ---"
+ls "dist/$NAME" | head -5
+ls "dist/$NAME/_internal" 2>/dev/null | head -5
+ls "dist/$NAME/_internal/girepository-1.0" 2>/dev/null | head -3
+echo "--- selftest ---"
+MON_GI_DEBUG=1 "dist/$NAME/basalt-monitor.exe" --selftest
 
 python - "$NAME" <<'PY'
 import shutil, sys

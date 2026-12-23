@@ -40,9 +40,11 @@ def main(argv: list[str]) -> int:
         seen.add(name)
         src = os.path.join(BIN, name)
         if not os.path.isfile(src):
+            print(f"  - {name} (not in {BIN})")
             continue          # a Windows system DLL: not ours to ship
         shutil.copy2(src, os.path.join(outdir, name))
         copied += 1
+        print(f"  + {name}")
         queue.extend(deps(src))
     print(f"collect_dlls: {copied} dlls -> {outdir}")
     return 0
