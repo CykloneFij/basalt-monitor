@@ -325,6 +325,7 @@ class MonitorWindow(Gtk.ApplicationWindow):
         self._replayed = False
         self._replaying = False
         self._cache_at = 0.0
+        self._cache_ts = None         # ts of a replayed cache — banner note
         self._last_full = None
 
         # the TUI's keys and its state file: apply saved toggles, then bind
@@ -427,6 +428,7 @@ class MonitorWindow(Gtk.ApplicationWindow):
         self.hero.update(st, sl, m)          # feeds the map too
         self.bottom.update(st, sl, m)
         if not self._replaying:             # cached data never re-caches
+            self._cache_ts = None           # live data is on screen now
             self._last_full = (st, sl, m)
             now = time.time()
             if now - self._cache_at >= CACHE_EVERY:
@@ -441,16 +443,18 @@ class MonitorWindow(Gtk.ApplicationWindow):
             self._replayed = True
             cached = laststate.load()
             if cached is not None:
-                ts, payload = cached
+                self._cache_ts = cached[0]
                 self._replaying = True
-                self._on_full(*payload)      # the live path, cached data
+                self._on_full(*cached[1])    # the live path, cached data
                 self._replaying = False
-                hhmm = time.strftime("%H:%M", time.localtime(ts))
-                self.banner.set_text(f"! {message} — retrying · last "
-                                     f"stats from {hhmm} ({laststate.age(ts)})")
-                self.banner.set_visible(True)
-                return
-        self.banner.set_text(f"! {message} — retrying")
+        # the note rides EVERY error, not just the first: retry ticks come
+        # every 0.5 s and a bare set_text would wipe the suffix in half a
+        # second (the visual pass caught exactly that).
+        note = ""
+        if self._cache_ts is not None:
+            hhmm = time.strftime("%H:%M", time.localtime(self._cache_ts))
+            note = f" · last stats from {hhmm} ({laststate.age(self._cache_ts)})"
+        self.banner.set_text(f"! {message} — retrying{note}")
         self.banner.set_visible(True)
 
     def _on_agent(self, seg):
