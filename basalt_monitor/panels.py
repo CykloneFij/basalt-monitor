@@ -200,12 +200,15 @@ class BottomPanel(Gtk.Box):
         self._pages = (RecentsPage(), StatsPage(), SlotsPage(), HardwarePage())
         self._stack = Gtk.Stack()
         for page, name in zip(self._pages, VIEW_NAMES):
-            self._stack.add_named(page, name)
-        scroll = Gtk.ScrolledWindow()
-        scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
-        scroll.set_child(self._stack)
-        scroll.set_vexpand(True)
-        self.append(scroll)
+            # each view scrolls itself: a hidden view's content must not
+            # stretch the stack, or every view inherits its height
+            sc = Gtk.ScrolledWindow()
+            sc.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+            sc.set_propagate_natural_width(True)
+            sc.set_child(page)
+            self._stack.add_named(sc, name)
+        self._stack.set_vexpand(True)
+        self.append(self._stack)
 
     @property
     def view(self) -> int:
@@ -377,7 +380,7 @@ class StatsPage(Gtk.Box):
     """
 
     def __init__(self):
-        super().__init__(orientation=Gtk.Orientation.HORIZONTAL, spacing=40)
+        super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=0)
         self.add_css_class("bp-page")
         # the chart column: heading + "Last n", legend, bars with ticks
         chart = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
@@ -405,7 +408,7 @@ class StatsPage(Gtk.Box):
             legend.append(item)
         self._legend = legend
         chart.append(legend)
-        self._bars = VBars(140, P.GREY_50, P.ACCENT, frac=0.62)
+        self._bars = VBars(72, P.GREY_50, P.ACCENT, frac=0.62)
         ticks = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         ticks.add_css_class("bp-ticks")
         self._tk_top = _lbl("", "bp-tick", xalign=1)
@@ -419,6 +422,7 @@ class StatsPage(Gtk.Box):
         self._mid = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
         self._mid.set_margin_top(14)
         self._mid.set_margin_bottom(20)
+        self._mid.set_vexpand(True)
         self._mid.append(self._bars)
         self._mid.append(ticks)
         chart.append(self._mid)
@@ -428,7 +432,6 @@ class StatsPage(Gtk.Box):
         latest.set_hexpand(True)
         self._xl.append(latest)
         chart.append(self._xl)
-        self.append(chart)
         # the two fixed columns: last/best + cache, then the totals
         self._col2 = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14)
         self._col2.add_css_class("bp-stats-col")
@@ -436,8 +439,15 @@ class StatsPage(Gtk.Box):
         self._col3 = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14)
         self._col3.add_css_class("bp-stats-col")
         self._col3.set_size_request(260, -1)
-        self.append(self._col2)
-        self.append(self._col3)
+        # one row, so the chart flexes to the tallest column's height
+        # and its bottom lines up with the columns' in every state
+        row = Gtk.Grid()
+        row.set_column_spacing(40)
+        row.set_valign(Gtk.Align.START)
+        row.attach(chart, 0, 0, 1, 1)
+        row.attach(self._col2, 1, 0, 1, 1)
+        row.attach(self._col3, 2, 0, 1, 1)
+        self.append(row)
 
     def update(self, _st, _sl, m):
         live = m.get("live") or {}
@@ -633,6 +643,12 @@ def _slot_parts(s):
             "gen": gen * k, "other": max(0.0, used - known * k)}
 
 
+# the slot figures a prefilling slot stops reporting; the last value
+# seen is kept so the drafting and expert sections never vanish
+_FIG_KEYS = ("accept_pos", "draft_len", "drafts_offered",
+             "drafts_accepted", "hit")
+
+
 class SlotsPage(Gtk.Box):
     """View 3 — SLOTS (drawSlots): 1 slot is one full card, 2 side by
     side, 4 a 2x2 grid; past 4, two columns of compact rows.  With more
@@ -644,6 +660,20 @@ class SlotsPage(Gtk.Box):
         self._body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
         self._body.set_vexpand(True)
         self.append(self._body)
+        self._fig = {}   # slot id -> the last figures the server sent
+
+    def _last_fig(self, s):
+        """A figure the server omits this tick (prefill sends no draft
+        or lookup counts) keeps its last value, so the sections hold
+        their column instead of vanishing mid-request."""
+        mem = self._fig.setdefault(s.get("id"), {})
+        out = dict(s)
+        for k in _FIG_KEYS:
+            if s.get(k) is not None:
+                mem[k] = s[k]
+            elif mem.get(k) is not None:
+                out[k] = mem[k]
+        return out
 
     def update(self, _st, sl, m):
         live = m.get("live") or {}
@@ -686,18 +716,16 @@ class SlotsPage(Gtk.Box):
                       + [x for a in series.values() for x in a
                          if is_num(x)]))
         size = "full" if n == 1 else "half" if n == 2 else "quarter"
-        # one column per section any slot shows
-        want = {"draft": any(_has_drafts(s) for s in shown),
-                "hit": any(s.get("hit") is not None for s in shown)}
         cards = Gtk.Grid()
         cards.add_css_class("bp-scards")
         cards.set_column_homogeneous(True)
         cards.set_column_spacing(48 if n == 2 else 32)
         cards.set_row_spacing(22)
-        for i, s in enumerate(shown):
+        for i, s0 in enumerate(shown):
+            s = self._last_fig(s0)
             col, row = (i % 2, i // 2) if n >= 3 else (i, 0)
             cards.attach(self._slot_card(s, series[s.get("id")], reqs,
-                                         mx, size, want), col, row, 1, 1)
+                                         mx, size), col, row, 1, 1)
         self._body.append(cards)
 
     def _sidle(self, total):
@@ -858,7 +886,7 @@ class SlotsPage(Gtk.Box):
         box.append(_bar4(used / n if n else 0))
         return box
 
-    def _slot_card(self, s, ser, reqs, mx, size, want):
+    def _slot_card(self, s, ser, reqs, mx, size):
         """One card: the head (Slot N · API · endpoint), the sections
         grid, then the decode strip — not on quarter cards."""
         run = bool(s.get("is_processing"))
@@ -884,16 +912,8 @@ class SlotsPage(Gtk.Box):
         grid.set_column_homogeneous(True)
         grid.set_column_spacing(36 if size == "full" else 20)
         j = 0
-        for w in (X["request"], X["context"]):
+        for w in (X["request"], X["context"], X["drafting"], X["experts"]):
             grid.attach(w, j, 0, 1, 1)
-            j += 1
-        if want["draft"]:
-            # a section another slot shows and this one lacks keeps its
-            # column, empty, so the cards line up
-            grid.attach(X["drafting"] or Gtk.Box(), j, 0, 1, 1)
-            j += 1
-        if want["hit"]:
-            grid.attach(X["experts"] or Gtk.Box(), j, 0, 1, 1)
             j += 1
         if size == "full":
             grid.attach(X["history"], j, 0, 1, 1)
@@ -996,38 +1016,37 @@ class SlotsPage(Gtk.Box):
             (["Read time", f"{(read_ms / 1000):.2f} s"]
              if is_num(read_ms) else None)]))
 
-        # --- the drafting figures, only for a model with drafting
-        drafting = None
-        if _has_drafts(s):
-            drafting = Gtk.Box(orientation=Gtk.Orientation.VERTICAL,
-                               spacing=6)
-            drafting.append(_h4("Drafting"))
-            drafting.append(_fig_row(f"{acc}%" if acc is not None else "-",
-                                     "accepted", fig=True))
-            pos = s.get("accept_pos") or []
-            if pos:
-                pb = VBars(6 if size == "quarter" else 36, P.FG3,
-                           gap=4.0, frac=1.0)
-                pb.feed(pos, vmax=1.0)
-                drafting.append(pb)
-            dl, off = s.get("draft_len"), s.get("drafts_offered")
-            drafting.append(kvs([
-                ["Avg window", f"{dl:.1f}" if is_num(dl) else "-"],
-                (["Drafts", (fmt(s.get("drafts_accepted")),
-                             f"/ {fmt(off)}")]
-                 if is_num(off) else ["Drafts", "-"]),
-                ["Tokens / step", f"{(1 + dl * acc / 100):.2f}"
-                 if is_num(dl) and acc is not None else "-"],
-                ["Rejected", fmt(off - s.get("drafts_accepted"))
-                 if is_num(off) else "-"]]))
+        # --- the drafting figures: a prefilling slot keeps the last
+        # values it reported, so the section never vanishes mid-run
+        drafting = Gtk.Box(orientation=Gtk.Orientation.VERTICAL,
+                           spacing=6)
+        drafting.append(_h4("Drafting"))
+        drafting.append(_fig_row(f"{acc}%" if acc is not None else "-",
+                                 "accepted", fig=True))
+        pos = s.get("accept_pos") or []
+        if pos:
+            pb = VBars(6 if size == "quarter" else 36, P.FG3,
+                       gap=4.0, frac=1.0)
+            pb.feed(pos, vmax=1.0)
+            drafting.append(pb)
+        dl, off = s.get("draft_len"), s.get("drafts_offered")
+        drafting.append(kvs([
+            ["Avg window", f"{dl:.1f}" if is_num(dl) else "-"],
+            (["Drafts", (fmt(s.get("drafts_accepted")),
+                         f"/ {fmt(off)}")]
+             if is_num(off) else ["Drafts", "-"]),
+            ["Tokens / step", f"{(1 + dl * acc / 100):.2f}"
+             if is_num(dl) and acc is not None else "-"],
+            ["Rejected", fmt(off - s.get("drafts_accepted"))
+             if is_num(off) else "-"]]))
 
         # --- the expert lookups: a tier bar on quarter cards, the hex
-        # block echoing the hero map on the rest
-        experts = None
+        # block echoing the hero map on the rest; the last values a
+        # prefilling slot stopped reporting, so it never vanishes
+        experts = Gtk.Box(orientation=Gtk.Orientation.VERTICAL,
+                          spacing=6)
+        experts.append(_h4("Expert lookups"))
         if hit:
-            experts = Gtk.Box(orientation=Gtk.Orientation.VERTICAL,
-                              spacing=6)
-            experts.append(_h4("Expert lookups"))
             experts.append(_fig_row(pct(hit.get("vram")), "in VRAM",
                                     fig=True))
             if size == "quarter":
@@ -1049,6 +1068,8 @@ class SlotsPage(Gtk.Box):
                 (["Over PCIe", per(hit.get("peer_s"))]
                  if hit.get("peer") is not None else None),
                 ["From RAM", per(hit.get("ram_s"))]]))
+        else:
+            experts.append(_fig_row("-", "", fig=True))
 
         # --- the recent requests, on the full card only
         history = None
