@@ -20,12 +20,15 @@ python -m PyInstaller --noconfirm --clean packaging/windows/basalt-monitor.spec
 
 # GTK's DLLs are dlopened at runtime, so PyInstaller's static analysis
 # never sees them: walk the dependency closure ourselves, next to the exe.
-SEEDS=$(ls "$BIN"/libgtk-4.dll "$BIN"/libgirepository*.dll 2>/dev/null || true)
+# MSYS2 names it libgtk-4-1.dll — the glob must tolerate the -1 suffix
+SEEDS=$(ls "$BIN"/libgtk-4*.dll "$BIN"/libgirepository*.dll 2>/dev/null || true)
 echo "SEEDS: $SEEDS"
-echo "--- bin gtk listing ---"
-ls "$BIN" | grep -iE "^libgtk|^libgirepo" | head -6
+[ -n "$SEEDS" ] || { echo "no gtk/girepository dlls in $BIN" >&2; exit 1; }
 echo "--- bundled typelibs (gtk?) ---"
-ls "dist/$NAME/_internal/girepository-1.0" 2>/dev/null | grep -iE "^gtk|^gdk" | head -4
+ls "dist/$NAME/_internal/girepository-1.0" 2>/dev/null | grep -iE "^gtk|^gdk|^gsk|^graphene|^pango|^cairo" | head -8
+# the frozen app pins Gtk 4.0: fail here, by name, if it didn't get bundled
+ls "dist/$NAME/_internal/girepository-1.0/Gtk-4.0.typelib" >/dev/null 2>&1 \
+  || { echo "Gtk-4.0.typelib missing from the bundle" >&2; exit 1; }
 python packaging/windows/collect_dlls.py "dist/$NAME" $SEEDS
 
 # health check inside the frozen bundle: gi + Gtk 4 + cairo must import
