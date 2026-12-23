@@ -1,0 +1,49 @@
+# Basalt monitor
+
+A native monitor for the Basalt inference engine — a proper GUI app, not
+a terminal script. The desktop (GTK4 / Python) and Android (Kotlin /
+Compose) clients connect with an API key and poll the same endpoints the
+engine's web UI and TUI scripts use.
+
+## What it shows
+
+- Live decode / prefill rates plus the engine strip (model, uptime, slots)
+- Expert map: the engine's 576-cell routed-token heat field, animated
+- Recent requests, slot cards and hardware (GPU / VRAM / RAM) panels
+- Poller cadence from the reference scripts: 500 ms base tick, 100 ms
+  fast ticks while the map is hot, interval-paced retries
+
+## How it was built
+
+- Started by scoping the engine's bundled web UI (strata): its
+  `app.js` expert-map canvas, `console-kit.js` heat scale and
+  formatters, plus `app.css` and the two reference TUI scripts.
+- That scoping fixed the design to stay faithful to: the p30-p97 heat
+  scale, the 576-cell hex map and tier colours, the poller cadence, the
+  recent-request columns, the keybindings.
+- Rebuilt natively in milestones, each verified against the live engine
+  before the next: GTK4 desktop first (6 milestones), then the Android
+  port (8) — pixel-level and cadence checks, not guesswork.
+- Packaging followed: pacman package, wheel + sdist and a signed Android
+  APK — every OS artifact published together under v0.1.0.
+
+## Install
+
+- Arch / CachyOS: the pacman package, or
+  `pip install basalt_monitor-0.1.0-py3-none-any.whl`
+  (GTK4 and pycairo come from the system).
+- Android: the signed APK on the releases page (minSdk 30).
+- First run asks for the engine URL and API key; both persist per device.
+
+## Desktop keys
+
+`q` quit · `g` toggle the expert map · `r` cycle recent 5/10/20 ·
+`1`-`4` switch panel.
+
+## Repository layout
+
+- `basalt_monitor/` — desktop app source: client, poller, heat model,
+  map view, panels, state
+- `packaging/` — `.desktop` entry and launcher icon
+- `pyproject.toml` — wheel metadata; the Android client builds in a
+  separate repo and ships through the releases page
