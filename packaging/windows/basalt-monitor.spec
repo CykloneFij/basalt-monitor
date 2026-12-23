@@ -7,8 +7,9 @@ prefix, e.g. D:/a/_temp/msys64/ucrt64) so nothing here is hardcoded:
 spec-relative paths would double up, and the runner's MSYS2 root is not
 C:/msys64.
 
-console=True for now: the frozen bundle is still proving itself in CI;
-flipping it to False is the one-line polish once --selftest is green.
+console=False since run 7's green selftest (2026-12-23): the frozen
+bundle launches windowless.  Flip back to True only if CI evidence
+demands it.
 """
 import os
 
@@ -58,7 +59,7 @@ exe = EXE(
     bootloader_ignore_signals=False,
     strip=False,
     upx=False,
-    console=True,
+    console=False,
 )
 
 coll = COLLECT(
