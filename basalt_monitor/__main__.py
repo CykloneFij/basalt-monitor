@@ -59,7 +59,20 @@ def main(argv: list[str] | None = None) -> int:
                     help="read the api key from this file (default: the saved key)")
     ap.add_argument("--probe", action="store_true",
                     help="fetch one snapshot, print a summary and exit")
+    ap.add_argument("--selftest", action="store_true",
+                    help="import gi/Gtk/cairo, print versions, exit — the "
+                         "frozen build's health check")
     a = ap.parse_args(argv)
+    if a.selftest:
+        import gi
+        gi.require_version("Gtk", "4.0")
+        from gi.repository import Gtk
+        import cairo
+        ver = ".".join(str(v) for v in
+                       (Gtk.get_major_version(), Gtk.get_minor_version(),
+                        Gtk.get_micro_version()))
+        print(f"selftest ok: gtk {ver} · cairo {cairo.version}")
+        return 0
     url, key = resolve(a)
     if a.probe:
         if not url or not key:

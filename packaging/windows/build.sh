@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+# Windows freeze: PyInstaller onedir + GTK runtime DLLs + typelibs,
+# smoke test, then a versioned zip for the release.  Runs in the MSYS2
+# UCRT64 shell from the repo root (see .github/workflows/windows.yml).
+set -euo pipefail
+
+VERSION=$(python -c "import tomllib; print(tomllib.load(open('pyproject.toml', 'rb'))['project']['version'])")
+NAME="basalt-monitor-$VERSION-windows-x86_64"
+BIN=/c/msys64/ucrt64/bin
+
+python -m pip install --quiet pyinstaller \
+  || python -m pip install --quiet --break-system-packages pyinstaller
+python -m PyInstaller --noconfirm --clean packaging/windows/basalt-monitor.spec
+
+# GTK's DLLs are dlopened at runtime, so PyInstaller's static analysis
+# never sees them: walk the dependency closure ourselves, next to the exe.
+SEEDS=$(ls "$BIN"/libgtk-4.dll "$BIN"/libgirepository*.dll 2>/dev/null || true)
+python packaging/windows/collect_dlls.py "dist/$NAME" $SEEDS
+
+# health check inside the frozen bundle: gi + Gtk 4 + cairo must import
+"dist/$NAME/basalt-monitor.exe" --selftest
+
+python - "$NAME" <<'PY'
+import shutil, sys
+name = sys.argv[1]
+shutil.make_archive(f"dist/{name}", "zip", "dist", name)
+print(f"zip: dist/{name}.zip")
+PY
