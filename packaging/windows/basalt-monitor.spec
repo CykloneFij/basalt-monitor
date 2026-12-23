@@ -15,6 +15,8 @@ import os
 ROOT = os.environ.get("MON_ROOT", os.getcwd()).replace("\\", "/")
 PREFIX = os.environ.get("MSYS_WINPREFIX", "C:/msys64/ucrt64").replace("\\", "/")
 HERE = os.path.join(ROOT, "packaging", "windows")
+# build.sh exports the versioned bundle folder name (MON_NAME)
+NAME = os.environ.get("MON_NAME", "basalt-monitor")
 
 block_cipher = None
 
@@ -66,5 +68,5 @@ coll = COLLECT(
     a.datas,
     strip=False,
     upx=False,
-    name="basalt-monitor",
+    name=NAME,
 )

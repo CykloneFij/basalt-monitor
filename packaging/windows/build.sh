@@ -12,6 +12,7 @@ BIN="$MSYSTEM_PREFIX/bin"
 # double up: hand the spec Windows-style absolute roots instead
 export MSYS_WINPREFIX=$(cygpath -m "$MSYSTEM_PREFIX")
 export MON_ROOT=$(cygpath -m "$PWD")
+export MON_NAME="$NAME"
 
 python -m pip install --quiet pyinstaller \
   || python -m pip install --quiet --break-system-packages pyinstaller
