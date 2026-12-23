@@ -425,13 +425,15 @@ class MonitorWindow(Gtk.ApplicationWindow):
         self.banner.set_visible(True)
 
     def _on_agent(self, seg):
-        """The mirror's word: (title, busy) or None to hide the segment."""
+        """The mirror's word: (title, busy) or None to hide the segment.
+        Format B (user's call 2026-12-23): program + state only — the
+        session title overflowed phone widths, so it stays unrendered."""
         if seg is None:
             self.status.set_agent(None)
             return
-        title, busy = seg
+        _, busy = seg
         word, col = ("working", P.OK) if busy else ("idle", P.FG2)
-        self.status.set_agent([("agent ", P.FG3, False), (title, P.FG, True),
+        self.status.set_agent([("opencode", P.FG, True),
                                ("  ·  ", P.FG3, False), (word, col, False)])
 
     # --- lifecycle ---

@@ -24,16 +24,24 @@ FG, DIM, FG2 = P.FG, P.FG3, P.FG2
 
 
 class StatusSection(Gtk.Box):
-    """One header line; update() feeds it from full ticks."""
+    """Two header lines: the engine's, and the mirror's.
+
+    Line one is the TUI's header row (model, engine, uptime, state,
+    slots, phase); line two carries the OpenCode mirror segment and
+    exists only while a service is configured — so updates never
+    reflow the header, only a config change shifts it by one line.
+    """
 
     def __init__(self):
-        super().__init__(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
+        super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=0)
         self.label = Gtk.Label(xalign=0, wrap=True)
         self.label.set_markup("")
         self.append(self.label)
+        self.agent_label = Gtk.Label(xalign=0, wrap=True)
+        self.agent_label.set_visible(False)
+        self.append(self.agent_label)
         self._last = None
-        self._agent = None      # mirror segment: list of segs, or None
-        self._data = None       # last (st, sl, m), for set_agent redraws
+        self._agent = None      # mirror segs: list of segs, or None
 
     def update(self, st: dict, sl: list, m: dict):
         lv = m.get("live") or {}
@@ -56,9 +64,6 @@ class StatusSection(Gtk.Box):
         ]
         if phase:
             segs += [("  ·  ", DIM, False), (phase, P.PANEL_CYAN, False)]
-        if self._agent:
-            segs += [("  ·  ", DIM, False)] + list(self._agent)
-        self._data = (st, sl, m)
         self._rerender(segs)
 
     def _rerender(self, segs):
@@ -69,12 +74,16 @@ class StatusSection(Gtk.Box):
             self._last = markup
 
     def set_agent(self, seg):
-        """Mirror segment (list of (text, colour, bold)) or None to hide;
-        redraws from the last engine tick, so order never matters."""
+        """Mirror segs (list of (text, colour, bold)) or None to hide.
+        Its own line: the engine line never moves when it appears."""
         if seg != self._agent:
             self._agent = seg
-            if self._data is not None:
-                self.update(*self._data)
+            if seg:
+                self.agent_label.set_markup(mk(*seg))
+                self.agent_label.set_visible(True)
+            else:
+                self.agent_label.set_markup("")
+                self.agent_label.set_visible(False)
 
 
 def _lab(text: str, *classes) -> Gtk.Label:
