@@ -32,6 +32,8 @@ class StatusSection(Gtk.Box):
         self.label.set_markup("")
         self.append(self.label)
         self._last = None
+        self._agent = None      # mirror segment: list of segs, or None
+        self._data = None       # last (st, sl, m), for set_agent redraws
 
     def update(self, st: dict, sl: list, m: dict):
         lv = m.get("live") or {}
@@ -54,11 +56,25 @@ class StatusSection(Gtk.Box):
         ]
         if phase:
             segs += [("  ·  ", DIM, False), (phase, P.PANEL_CYAN, False)]
+        if self._agent:
+            segs += [("  ·  ", DIM, False)] + list(self._agent)
+        self._data = (st, sl, m)
+        self._rerender(segs)
+
+    def _rerender(self, segs):
         markup = mk(*segs)
         if markup != self._last:
             self.label.set_markup(markup)
             self.label._markup = markup
             self._last = markup
+
+    def set_agent(self, seg):
+        """Mirror segment (list of (text, colour, bold)) or None to hide;
+        redraws from the last engine tick, so order never matters."""
+        if seg != self._agent:
+            self._agent = seg
+            if self._data is not None:
+                self.update(*self._data)
 
 
 def _lab(text: str, *classes) -> Gtk.Label:

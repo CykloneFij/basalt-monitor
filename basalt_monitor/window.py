@@ -16,6 +16,7 @@ from . import palette as P
 from . import state
 from .client import BasaltClient, BasaltError, Poller
 from .config import APP_ID, DEF_URL
+from .opencode import AgentPoller
 from .panels import BottomPanel
 from .status import HeroRow, StatusSection
 
@@ -300,6 +301,7 @@ class MonitorWindow(Gtk.ApplicationWindow):
 
         self.status = StatusSection()
         root.append(self.status)
+        self.agent = AgentPoller(self._on_agent)   # OpenCode mirror, if any
 
         self.hero = HeroRow()
         root.append(self.hero)
@@ -422,16 +424,28 @@ class MonitorWindow(Gtk.ApplicationWindow):
         self.banner.set_text(f"! {message} — retrying")
         self.banner.set_visible(True)
 
+    def _on_agent(self, seg):
+        """The mirror's word: (title, busy) or None to hide the segment."""
+        if seg is None:
+            self.status.set_agent(None)
+            return
+        title, busy = seg
+        word, col = ("working", P.OK) if busy else ("idle", P.FG2)
+        self.status.set_agent([("agent ", P.FG3, False), (title, P.FG, True),
+                               ("  ·  ", P.FG3, False), (word, col, False)])
+
     # --- lifecycle ---
 
     def present(self):
         super().present()
+        self.agent.start()
         if self.poller is not None:
             self.poller.start()
         elif self._dlg is None:
             self._open_connect()   # nothing seeded: ask for the pair
 
     def hide(self):
+        self.agent.stop()
         if self.poller is not None:
             self.poller.stop()
         super().hide()
