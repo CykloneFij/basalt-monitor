@@ -136,12 +136,18 @@ class HeroRow(Gtk.Box):
         self.map.set_vexpand(False)
         self.map.set_size_request(-1, 300)
 
-        self._dc = self._figure_column("DECODE")
-        self._pc = self._figure_column("PREFILL")
+        # the box splits surplus equally across the columns (measured),
+        # so a column's natural width moving with its mode text pumps the
+        # whole row (~20 px typical, ~150 px on a worst-case flip); the
+        # reserves pin each column's nat to its CSS worst case and
+        # freeze the row.  Cost: the floor also binds the min.
+        self._dc = self._figure_column("DECODE", 230)
+        self._pc = self._figure_column("PREFILL", 300)
         self._append_expert_column()
 
-    def _figure_column(self, title: str) -> dict:
+    def _figure_column(self, title: str, reserve: int) -> dict:
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        box.set_size_request(reserve, -1)
         box.set_hexpand(True)
         self.append(box)
         krow = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
