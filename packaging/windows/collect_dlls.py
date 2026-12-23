@@ -13,7 +13,8 @@ import shutil
 import subprocess
 import sys
 
-BIN = r"C:\msys64\ucrt64\bin"
+PREFIX = os.environ.get("MSYS_WINPREFIX", r"C:/msys64/ucrt64")
+BIN = os.path.join(PREFIX, "bin")
 SYSTEM = re.compile(
     r"^(api-ms-win-|ucrtbase|kernel32|kernelbase|user32|gdi32|shell32|"
     r"advapi32|ws2_32|msvcrt|secur32|ntdll|crypt32|bcrypt|bcryptprimitives|"

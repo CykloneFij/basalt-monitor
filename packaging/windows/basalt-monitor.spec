@@ -2,18 +2,28 @@
 """PyInstaller spec — Windows onedir build.  Run from the repo root:
 python -m PyInstaller packaging/windows/basalt-monitor.spec
 
+build.sh exports MON_ROOT (the repo root) and MSYS_WINPREFIX (the MSYS2
+prefix, e.g. D:/a/_temp/msys64/ucrt64) so nothing here is hardcoded:
+spec-relative paths would double up, and the runner's MSYS2 root is not
+C:/msys64.
+
 console=True for now: the frozen bundle is still proving itself in CI;
 flipping it to False is the one-line polish once --selftest is green.
 """
+import os
+
+ROOT = os.environ.get("MON_ROOT", os.getcwd()).replace("\\", "/")
+PREFIX = os.environ.get("MSYS_WINPREFIX", "C:/msys64/ucrt64").replace("\\", "/")
+HERE = os.path.join(ROOT, "packaging", "windows")
 
 block_cipher = None
 
 a = Analysis(
-    ["packaging/windows/win_main.py"],
-    pathex=["."],
+    [os.path.join(HERE, "win_main.py")],
+    pathex=[ROOT],
     binaries=[],
     datas=[
-        ("C:/msys64/ucrt64/lib/girepository-1.0", "girepository-1.0"),
+        (os.path.join(PREFIX, "lib", "girepository-1.0"), "girepository-1.0"),
     ],
     hiddenimports=[
         "cairo",
@@ -27,7 +37,7 @@ a = Analysis(
     ],
     hookspath=[],
     hooksconfig={},
-    runtime_hooks=["packaging/windows/rthook_gi.py"],
+    runtime_hooks=[os.path.join(HERE, "rthook_gi.py")],
     excludes=[],
     win_no_prefer_redirects=False,
     win_private_assemblies=False,

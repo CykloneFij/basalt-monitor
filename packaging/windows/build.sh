@@ -6,7 +6,12 @@ set -euo pipefail
 
 VERSION=$(python -c "import tomllib; print(tomllib.load(open('pyproject.toml', 'rb'))['project']['version'])")
 NAME="basalt-monitor-$VERSION-windows-x86_64"
-BIN=/c/msys64/ucrt64/bin
+BIN="$MSYSTEM_PREFIX/bin"
+
+# the runner's MSYS2 root is not C:/msys64, and spec-relative paths would
+# double up: hand the spec Windows-style absolute roots instead
+export MSYS_WINPREFIX=$(cygpath -m "$MSYSTEM_PREFIX")
+export MON_ROOT=$(cygpath -m "$PWD")
 
 python -m pip install --quiet pyinstaller \
   || python -m pip install --quiet --break-system-packages pyinstaller
