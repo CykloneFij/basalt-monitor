@@ -24,6 +24,20 @@ from .opencode import AgentPoller
 from .panels import BottomPanel
 from .status import HeroRow, StatusSection
 
+# Windows has no system colour-scheme backend (the bundled GSettings
+# schema cannot read one): pin the interface dark so theme-drawn
+# widgets (entries, buttons, checks) match the app palette on every
+# platform (2026-12-24 laptop: the connect dialog rendered white).
+# gtk-interface-color-scheme is 4.24's; the deprecated preference is
+# the fallback for older GTK (setting it warns on 4.24, so it stays
+# in the except path only).
+_settings = Gtk.Settings.get_default()
+if _settings is not None:
+    try:
+        _settings.set_property("gtk-interface-color-scheme", "dark")
+    except Exception:
+        _settings.set_property("gtk-application-prefer-dark-theme", True)
+
 CSS = f"""
 window, .root {{ background: {P.BG}; }}
 label {{ color: {P.FG}; }}
@@ -208,6 +222,23 @@ button.vtab.on .vt-lab {{ color: {P.FG}; }}
   font-family: monospace; font-size: 11px; color: {P.FG3};
 }}
 .vt-count.hot {{ color: {P.ACCENT}; }}
+
+/* --- theme-drawn widgets pinned to the palette (connect dialog) --- */
+entry {{
+  background-color: {P.SURFACE}; color: {P.FG};
+  border: 1px solid {P.LINE}; border-radius: 8px;
+  box-shadow: none; padding: 6px 10px;
+}}
+entry:focus-within {{ border-color: {P.ACCENT}; }}
+button {{
+  background-image: none; box-shadow: none; border-radius: 8px;
+  background-color: {P.RAISED}; border: 1px solid {P.LINE};
+  color: {P.FG}; padding: 6px 14px; min-height: 0;
+}}
+button:hover {{ background-color: {P.LINE}; }}
+button.suggested-action {{
+  background-color: {P.ACCENT}; border-color: {P.ACCENT}; color: {P.BG};
+}}
 """
 
 # webui tab labels (i18n-en.js "tabs.*"); counts ride alongside, webui-style
@@ -253,6 +284,14 @@ def _dark_caption(win):
                                           ctypes.sizeof(col))
     except Exception:
         pass
+
+
+def _caption_hook(win):
+    """Dark caption now, and once more shortly after: at realize the
+    Win32 window may not be enumerable yet (the dialog's bar stayed
+    light on the 2026-12-24 laptop)."""
+    _dark_caption(win)
+    GLib.timeout_add(400, lambda: _dark_caption(win))
 
 
 class ViewTabs(Gtk.Box):
@@ -336,7 +375,7 @@ class ConnectDialog(Gtk.Dialog):
         self._win = win
         self._first = first
         self.set_default_size(460, -1)
-        self.connect("realize", lambda *_: _dark_caption(self))
+        self.connect("realize", lambda *_: _caption_hook(self))
 
         box = self.get_content_area()
         box.set_orientation(Gtk.Orientation.VERTICAL)
@@ -370,7 +409,8 @@ class ConnectDialog(Gtk.Dialog):
         box.append(self._err)
 
         self.add_button("Cancel", Gtk.ResponseType.CANCEL)
-        self.add_button("Connect", Gtk.ResponseType.OK)
+        connect_btn = self.add_button("Connect", Gtk.ResponseType.OK)
+        connect_btn.add_css_class("suggested-action")
         self.set_default_response(Gtk.ResponseType.OK)
         self.connect("response", self._on_response)
         self.connect("close-request", self._on_wm_close)
@@ -475,7 +515,7 @@ class MonitorWindow(Gtk.ApplicationWindow):
         keyctl.connect("key-pressed", self._on_key)
         self.add_controller(keyctl)
         self.connect("close-request", self._on_close_request)
-        self.connect("realize", lambda *_: _dark_caption(self))
+        self.connect("realize", lambda *_: _caption_hook(self))
 
         # reduced motion (GNOME's enable-animations): still frames only
         try:
