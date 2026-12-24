@@ -31,6 +31,7 @@ a = Analysis(
     hiddenimports=[
         "cairo",
         "gi",
+        "gi._gi_cairo",
         "gi.repository",
         "gi.repository.Gdk",
         "gi.repository.Gio",
@@ -60,6 +61,8 @@ exe = EXE(
     strip=False,
     upx=False,
     console=False,
+    # the house icon, reused from the ScrcpyGUI set (user's word)
+    icon=os.path.join(HERE, "icon.ico"),
 )
 
 coll = COLLECT(

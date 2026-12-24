@@ -46,6 +46,16 @@ if getattr(sys, "frozen", False) and os.environ.get("MON_GI_DEBUG"):
         else:
             print(f"[win_main] {d}: NOT A DIRECTORY", file=sys.stderr)
 
+# PyGObject's cairo.Context converter: pygobject imports gi._gi_cairo
+# dynamically, so static analysis misses it — the frozen bundle shipped
+# without it and every DrawingArea draw threw (blank charts/map,
+# 2026-12-24).  Anchor it here; the spec's hiddenimports is the belt.
+try:
+    import gi._gi_cairo  # noqa: F401
+except ImportError:
+    print("basalt-monitor: gi._gi_cairo missing — cairo widgets will not "
+          "draw", file=sys.stderr)
+
 from basalt_monitor.__main__ import main
 
 if __name__ == "__main__":

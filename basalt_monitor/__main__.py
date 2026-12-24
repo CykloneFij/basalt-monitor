@@ -103,20 +103,38 @@ def main(argv: list[str] | None = None) -> int:
             provider = Gtk.CssProvider()
             load_css(provider, CSS)
 
+            seen: list = []
+
             def on_activate(a):
                 win = MonitorWindow(a, "", "")
                 Gtk.StyleContext.add_provider_for_display(
                     win.get_display(), provider,
                     Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
                 win.present()
-                GLib.timeout_add(1000, app.quit)
+                # converter guard: a bare DrawingArea's draw func must
+                # receive a real cairo.Context — when gi._gi_cairo is
+                # missing from the bundle GTK throws per frame and the
+                # func never runs (the 2026-12-24 blank-canvas bug).
+                probe = Gtk.Window(title="smoke-probe")
+                da = Gtk.DrawingArea()
+                da.set_draw_func(
+                    lambda w, cr, *rest: seen.append(type(cr).__name__))
+                probe.set_child(da)
+                probe.present()
+                GLib.timeout_add(1500, app.quit)
 
             app.connect("activate", on_activate)
             rc = app.run([])
         except Exception as e:
             print(f"smoke FAILED: {type(e).__name__}: {e}", file=sys.stderr)
             return 1
-        print(f"smoke ok: app + window ran and quit cleanly (rc={rc})")
+        if not seen:
+            print("smoke FAILED: draw func never received a cairo.Context "
+                  "(gi._gi_cairo converter missing from the bundle)",
+                  file=sys.stderr)
+            return 1
+        print(f"smoke ok: app + window ran and quit cleanly "
+              f"(rc={rc}, converter {seen[0]})")
         return 0
     url, key = resolve(a)
     if a.probe:
