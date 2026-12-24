@@ -71,7 +71,12 @@ def main(argv: list[str] | None = None) -> int:
         ver = ".".join(str(v) for v in
                        (Gtk.get_major_version(), Gtk.get_minor_version(),
                         Gtk.get_micro_version()))
-        print(f"selftest ok: gtk {ver} · cairo {cairo.version}")
+        # the CSS path is GI-stack-sensitive (load_from_data arity differs
+        # between PyGObject builds) — the 2026-12-23 zip shipped broken
+        # because this check stopped at imports.  Exercise it for real.
+        from .window import CSS, load_css
+        load_css(Gtk.CssProvider(), CSS)
+        print(f"selftest ok: gtk {ver} · cairo {cairo.version} · css loaded")
         return 0
     url, key = resolve(a)
     if a.probe:

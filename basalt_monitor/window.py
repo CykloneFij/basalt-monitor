@@ -486,10 +486,20 @@ class MonitorWindow(Gtk.ApplicationWindow):
         super().hide()
 
 
+def load_css(provider, css: str) -> None:
+    """Tolerant across GI stacks: the frozen Windows bundle's PyGObject
+    exposes load_from_data(data, length); newer stacks take just (data)."""
+    data = css.encode()
+    try:
+        provider.load_from_data(data)
+    except TypeError:
+        provider.load_from_data(data, len(data))
+
+
 def run_app(url: str, key: str) -> int:
     app = Gtk.Application(application_id=APP_ID)
     provider = Gtk.CssProvider()
-    provider.load_from_data(CSS.encode())
+    load_css(provider, CSS)
     win: MonitorWindow | None = None
 
     def on_activate(a):
