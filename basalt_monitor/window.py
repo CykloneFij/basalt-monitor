@@ -11,6 +11,7 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Gdk", "4.0")
 from gi.repository import Gdk, Gio, GLib, Gtk  # noqa: E402
 
+import os
 import sys
 import time
 
@@ -239,6 +240,11 @@ button:hover {{ background-color: {P.LINE}; }}
 button.suggested-action {{
   background-color: {P.ACCENT}; border-color: {P.ACCENT}; color: {P.BG};
 }}
+check {{
+  background-color: {P.SURFACE}; border: 1px solid {P.LINE};
+  border-radius: 4px;
+}}
+check:checked {{ background-color: {P.ACCENT}; border-color: {P.ACCENT}; }}
 """
 
 # webui tab labels (i18n-en.js "tabs.*"); counts ride alongside, webui-style
@@ -250,6 +256,7 @@ def _dark_caption(win):
     Best-effort — any failure leaves the native bar exactly as it was."""
     if sys.platform != "win32":
         return
+    debug = bool(os.environ.get("BASALT_CAPTION_DEBUG"))
     try:
         import ctypes
         from ctypes import wintypes
@@ -273,15 +280,23 @@ def _dark_caption(win):
             return True
 
         u32.EnumWindows(proc(cb), 0)
+        if debug:
+            print(f"caption: debug on, hits={len(hits)}", file=sys.stderr)
         for hwnd in hits:
             one = ctypes.c_int(1)
-            # 20 = DWMWA_USE_IMMEDIATE_DARKMODE (Win11); on older builds
-            # 35 = DWMWA_CAPTION_COLOR takes the dark BG straight (BGR)
-            if dwm.DwmSetWindowAttribute(hwnd, 20, ctypes.byref(one),
-                                         ctypes.sizeof(one)):
-                col = ctypes.c_uint(0x0D0B09)   # BG #090B0D as BGR
-                dwm.DwmSetWindowAttribute(hwnd, 35, ctypes.byref(col),
-                                          ctypes.sizeof(col))
+            # Both attributes go in unconditionally: 20 (immediate dark
+            # mode) is a Win11 feature that can succeed as a no-op on
+            # Win10-lineage DWM — an error-only fallback never fires
+            # there (laptop, Win10 26300, 2026-12-24) — so 35 (caption
+            # colour, BGR) rides beside it whichever the build honours.
+            r20 = dwm.DwmSetWindowAttribute(hwnd, 20, ctypes.byref(one),
+                                            ctypes.sizeof(one))
+            col = ctypes.c_uint(0x0D0B09)   # BG #090B0D as BGR
+            r35 = dwm.DwmSetWindowAttribute(hwnd, 35, ctypes.byref(col),
+                                            ctypes.sizeof(col))
+            if debug:
+                print(f"caption: hwnd={hwnd} attr20={r20} attr35={r35}",
+                      file=sys.stderr)
     except Exception:
         pass
 
