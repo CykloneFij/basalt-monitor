@@ -42,7 +42,9 @@ ls "dist/$NAME" | head -5
 ls "dist/$NAME/_internal" 2>/dev/null | head -5
 ls "dist/$NAME/_internal/girepository-1.0" 2>/dev/null | head -3
 echo "--- selftest ---"
-MON_GI_DEBUG=1 "dist/$NAME/basalt-monitor.exe" --selftest
+# inner cap: a frozen-bundle hang must not eat the whole 15-min step
+# timeout — die at 3 min with the logs printed so far
+timeout 180 env MON_GI_DEBUG=1 "dist/$NAME/basalt-monitor.exe" --selftest
 echo "[$(date +%T)] selftest done"
 
 python - "$NAME" <<'PY'

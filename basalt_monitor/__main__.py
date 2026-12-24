@@ -64,18 +64,26 @@ def main(argv: list[str] | None = None) -> int:
                          "frozen build's health check")
     a = ap.parse_args(argv)
     if a.selftest:
-        import gi
-        gi.require_version("Gtk", "4.0")
-        from gi.repository import Gtk
-        import cairo
-        ver = ".".join(str(v) for v in
-                       (Gtk.get_major_version(), Gtk.get_minor_version(),
-                        Gtk.get_micro_version()))
-        # the CSS path is GI-stack-sensitive (load_from_data arity differs
-        # between PyGObject builds) — the 2026-12-23 zip shipped broken
-        # because this check stopped at imports.  Exercise it for real.
-        from .window import CSS, load_css
-        load_css(Gtk.CssProvider(), CSS)
+        # fail clean: an unhandled exception in the frozen windowed exe
+        # left the process alive 14+ min after printing its traceback
+        # (CI evidence 2026-12-24) — one stderr line and exit 1 instead.
+        try:
+            import gi
+            gi.require_version("Gtk", "4.0")
+            from gi.repository import Gtk
+            import cairo
+            ver = ".".join(str(v) for v in
+                           (Gtk.get_major_version(), Gtk.get_minor_version(),
+                            Gtk.get_micro_version()))
+            # the CSS path is GI-stack-sensitive (load_from_data arity and
+            # argument types differ between PyGObject builds) — the
+            # 2026-12-23 zip shipped broken because this check stopped at
+            # imports.  Exercise it for real.
+            from .window import CSS, load_css
+            load_css(Gtk.CssProvider(), CSS)
+        except Exception as e:
+            print(f"selftest FAILED: {type(e).__name__}: {e}", file=sys.stderr)
+            return 1
         print(f"selftest ok: gtk {ver} · cairo {cairo.version} · css loaded")
         return 0
     url, key = resolve(a)

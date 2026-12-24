@@ -487,13 +487,18 @@ class MonitorWindow(Gtk.ApplicationWindow):
 
 
 def load_css(provider, css: str) -> None:
-    """Tolerant across GI stacks: the frozen Windows bundle's PyGObject
-    exposes load_from_data(data, length); newer stacks take just (data)."""
+    """Tolerant across GI stacks — shapes measured 2026-12-23/24:
+    CachyOS pygobject takes (bytes); the MSYS2 bundle's takes (str,
+    length) — 1-arg calls raise an arity TypeError, bytes raise
+    "Must be string, not bytes".  Try each; first that sticks wins."""
     data = css.encode()
-    try:
-        provider.load_from_data(data)
-    except TypeError:
-        provider.load_from_data(data, len(data))
+    for args in ((data,), (css, len(data)), (css,)):
+        try:
+            provider.load_from_data(*args)
+            return
+        except TypeError:
+            continue
+    raise TypeError("load_from_data accepted no (data[, length]) shape")
 
 
 def run_app(url: str, key: str) -> int:
