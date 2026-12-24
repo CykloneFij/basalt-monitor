@@ -62,6 +62,9 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--selftest", action="store_true",
                     help="import gi/Gtk/cairo, print versions, exit — the "
                          "frozen build's health check")
+    ap.add_argument("--smoke", action="store_true",
+                    help="launch the real app + window for ~1 s and quit — "
+                         "the frozen build's GUI health check")
     a = ap.parse_args(argv)
     if a.selftest:
         # fail clean: an unhandled exception in the frozen windowed exe
@@ -85,6 +88,35 @@ def main(argv: list[str] | None = None) -> int:
             print(f"selftest FAILED: {type(e).__name__}: {e}", file=sys.stderr)
             return 1
         print(f"selftest ok: gtk {ver} · cairo {cairo.version} · css loaded")
+        return 0
+    if a.smoke:
+        # mirrors run_app's shape without blocking forever: activate
+        # creates the window, a 1 s timeout quits, verdict on stdout.
+        # Same clean-fail wrapper as --selftest: an unhandled exception
+        # in the frozen windowed exe deadlocks exit (CI evidence).
+        try:
+            import gi
+            gi.require_version("Gtk", "4.0")
+            from gi.repository import GLib, Gtk
+            from .window import APP_ID, CSS, MonitorWindow, load_css
+            app = Gtk.Application(application_id=APP_ID)
+            provider = Gtk.CssProvider()
+            load_css(provider, CSS)
+
+            def on_activate(a):
+                win = MonitorWindow(a, "", "")
+                Gtk.StyleContext.add_provider_for_display(
+                    win.get_display(), provider,
+                    Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+                win.present()
+                GLib.timeout_add(1000, app.quit)
+
+            app.connect("activate", on_activate)
+            rc = app.run([])
+        except Exception as e:
+            print(f"smoke FAILED: {type(e).__name__}: {e}", file=sys.stderr)
+            return 1
+        print(f"smoke ok: app + window ran and quit cleanly (rc={rc})")
         return 0
     url, key = resolve(a)
     if a.probe:
