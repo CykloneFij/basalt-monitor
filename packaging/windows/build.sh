@@ -15,9 +15,12 @@ export MSYS_WINPREFIX=$(cygpath -m "$MSYSTEM_PREFIX")
 export MON_ROOT=$(cygpath -m "$PWD")
 export MON_NAME="$NAME"
 
-python -m pip install --quiet pyinstaller \
-  || python -m pip install --quiet --break-system-packages pyinstaller
+echo "[$(date +%T)] stage: pip"
+python -m pip install --quiet --timeout 30 --retries 3 pyinstaller \
+  || python -m pip install --quiet --timeout 30 --retries 3 --break-system-packages pyinstaller
+echo "[$(date +%T)] pip done"
 python -m PyInstaller --noconfirm --clean packaging/windows/basalt-monitor.spec
+echo "[$(date +%T)] pyinstaller done"
 
 # GTK's DLLs are dlopened at runtime, so PyInstaller's static analysis
 # never sees them: walk the dependency closure ourselves, next to the exe.
@@ -31,6 +34,7 @@ ls "dist/$NAME/_internal/girepository-1.0" 2>/dev/null | grep -iE "^gtk|^gdk|^gs
 ls "dist/$NAME/_internal/girepository-1.0/Gtk-4.0.typelib" >/dev/null 2>&1 \
   || { echo "Gtk-4.0.typelib missing from the bundle" >&2; exit 1; }
 python packaging/windows/collect_dlls.py "dist/$NAME" $SEEDS
+echo "[$(date +%T)] dlls collected"
 
 # health check inside the frozen bundle: gi + Gtk 4 + cairo must import
 echo "--- bundle layout ---"
@@ -39,6 +43,7 @@ ls "dist/$NAME/_internal" 2>/dev/null | head -5
 ls "dist/$NAME/_internal/girepository-1.0" 2>/dev/null | head -3
 echo "--- selftest ---"
 MON_GI_DEBUG=1 "dist/$NAME/basalt-monitor.exe" --selftest
+echo "[$(date +%T)] selftest done"
 
 python - "$NAME" <<'PY'
 import shutil, sys

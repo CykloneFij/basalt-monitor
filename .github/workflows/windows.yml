@@ -26,6 +26,7 @@ jobs:
             mingw-w64-ucrt-x86_64-gtk4
             mingw-w64-ucrt-x86_64-binutils
       - name: Build + smoke-test + zip
+        timeout-minutes: 15
         run: bash packaging/windows/build.sh
       - name: Upload artifact
         uses: actions/upload-artifact@v4
