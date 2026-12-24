@@ -11,6 +11,7 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Gdk", "4.0")
 from gi.repository import Gdk, Gio, GLib, Gtk  # noqa: E402
 
+import sys
 import time
 
 from . import conf
@@ -191,10 +192,138 @@ progressbar.m-dim progress {{ background-color: {P.FG3}; }}
   font-family: monospace; font-size: 12px; font-weight: 500;
   color: {P.FG};
 }}
+
+/* --- bottom view tabs: webui .tabs font mix in Android pill borders --- */
+.vtabs {{ padding-top: 2px; }}
+button.vtab {{
+  background-color: transparent; background-image: none; box-shadow: none;
+  border: 1px solid {P.LINE}; border-radius: 8px;
+  padding: 5px 14px; min-height: 0;
+}}
+button.vtab:hover .vt-lab {{ color: {P.FG}; }}
+button.vtab.on {{ border-color: {P.ACCENT}; }}
+.vt-lab {{ font-size: 13px; font-weight: 500; color: {P.FG2}; }}
+button.vtab.on .vt-lab {{ color: {P.FG}; }}
+.vt-count {{
+  font-family: monospace; font-size: 11px; color: {P.FG3};
+}}
+.vt-count.hot {{ color: {P.ACCENT}; }}
 """
 
-# the TUI's footer names for the four bottom views
-VIEW_NAMES = ("recents", "stats", "slots", "hardware")
+# webui tab labels (i18n-en.js "tabs.*"); counts ride alongside, webui-style
+TAB_LABELS = ("Requests", "Stats", "Slots", "Hardware")
+
+
+def _dark_caption(win):
+    """The caption is Win32's, not CSS's: on win32 ask DWM for a dark one.
+    Best-effort — any failure leaves the native bar exactly as it was."""
+    if sys.platform != "win32":
+        return
+    try:
+        import ctypes
+        from ctypes import wintypes
+        u32 = ctypes.windll.user32
+        dwm = ctypes.windll.dwmapi
+        pid = u32.GetCurrentProcessId()
+        proc = ctypes.WINFUNCTYPE(ctypes.c_bool, wintypes.HWND, wintypes.LPARAM)
+        hits = []
+
+        def cb(hwnd, _l):
+            if not u32.IsWindowVisible(hwnd):
+                return True
+            n = u32.GetWindowTextLengthW(hwnd)
+            if n:
+                buf = ctypes.create_unicode_buffer(n + 1)
+                u32.GetWindowTextW(hwnd, buf, n + 1)
+                p = wintypes.DWORD()
+                u32.GetWindowThreadProcessId(hwnd, ctypes.byref(p))
+                if p.value == pid and buf.value == win.get_title():
+                    hits.append(hwnd)
+            return True
+
+        u32.EnumWindows(proc(cb), 0)
+        for hwnd in hits:
+            one = ctypes.c_int(1)
+            # 20 = DWMWA_USE_IMMEDIATE_DARKMODE (Win11); on older builds
+            # 35 = DWMWA_CAPTION_COLOR takes the dark BG straight (BGR)
+            if dwm.DwmSetWindowAttribute(hwnd, 20, ctypes.byref(one),
+                                         ctypes.sizeof(one)):
+                col = ctypes.c_uint(0x0D0B09)   # BG #090B0D as BGR
+                dwm.DwmSetWindowAttribute(hwnd, 35, ctypes.byref(col),
+                                          ctypes.sizeof(col))
+    except Exception:
+        pass
+
+
+class ViewTabs(Gtk.Box):
+    """Bottom row: the four view pills — webui labels with their counts
+    (sans label, mono count, hot tints) inside Android-style outlined
+    pills — plus the server switch.  Keys 1-4 still switch views."""
+
+    def __init__(self, on_view, on_server):
+        super().__init__(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        self.add_css_class("vtabs")
+        self._pills = []
+        for i, label in enumerate(TAB_LABELS):
+            btn = Gtk.Button()
+            btn.add_css_class("vtab")
+            row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+            lab = Gtk.Label(xalign=0)
+            lab.add_css_class("vt-lab")
+            lab.set_text(label)
+            cnt = Gtk.Label(xalign=0)
+            cnt.add_css_class("vt-count")
+            row.append(lab)
+            row.append(cnt)
+            btn.set_child(row)
+            btn.connect("clicked", lambda _b, i=i: on_view(i))
+            self.append(btn)
+            self._pills.append((btn, cnt))
+        srv = Gtk.Button(label="Server")
+        srv.add_css_class("vtab")
+        srv.connect("clicked", lambda _b: on_server())
+        self.append(srv)
+        self.set_active(0)
+
+    def set_active(self, n):
+        for i, (btn, _c) in enumerate(self._pills):
+            btn.remove_css_class("on")
+            if i == n:
+                btn.add_css_class("on")
+
+    def update_counts(self, st, sl, m):
+        """The webui's drawTabs counts, from the base tick's own data."""
+        live = m.get("live") or {}
+        reqs = m.get("requests") or []
+        queued = live.get("queued") or 0
+        total = (live.get("slots") or {}).get("total") or 1
+        active = sum(1 for s in sl or [] if s.get("is_processing"))
+        gpus = (m.get("hardware") or {}).get("gpus") or []
+        if queued:
+            req_txt, req_hot = f"{queued} queued", True
+        elif reqs:
+            req_txt, req_hot = str(len(reqs)), False
+        else:
+            req_txt, req_hot = "", False
+        if active:
+            slot_txt = f"{active} of {total}" if total > 1 else "1 active"
+        else:
+            slot_txt = "" if total > 1 else "1 slot"
+        if len(gpus) == 1:
+            hw_txt = "1 GPU"
+        elif len(gpus) > 1:
+            hw_txt = f"{len(gpus)} GPUs"
+        else:
+            hw_txt = ""
+        for (_btn, cnt), (txt, hot) in zip(
+                self._pills, ((req_txt, req_hot), ("", False),
+                              (slot_txt, bool(active)), (hw_txt, False))):
+            cnt.set_text(txt)
+            cnt.set_visible(bool(txt))
+            if hot:
+                cnt.add_css_class("hot")
+            else:
+                cnt.remove_css_class("hot")
 
 
 class ConnectDialog(Gtk.Dialog):
@@ -207,6 +336,7 @@ class ConnectDialog(Gtk.Dialog):
         self._win = win
         self._first = first
         self.set_default_size(460, -1)
+        self.connect("realize", lambda *_: _dark_caption(self))
 
         box = self.get_content_area()
         box.set_orientation(Gtk.Orientation.VERTICAL)
@@ -318,6 +448,9 @@ class MonitorWindow(Gtk.ApplicationWindow):
         self.footer.add_css_class("dim")
         root.append(self.footer)
 
+        self.tabs = ViewTabs(self.set_view, self._open_connect)
+        root.append(self.tabs)
+
         self.conn_url, self.conn_key = url, key
         self.poller: Poller | None = None
         self._dlg: ConnectDialog | None = None
@@ -342,6 +475,7 @@ class MonitorWindow(Gtk.ApplicationWindow):
         keyctl.connect("key-pressed", self._on_key)
         self.add_controller(keyctl)
         self.connect("close-request", self._on_close_request)
+        self.connect("realize", lambda *_: _dark_caption(self))
 
         # reduced motion (GNOME's enable-animations): still frames only
         try:
@@ -383,16 +517,16 @@ class MonitorWindow(Gtk.ApplicationWindow):
     def set_view(self, n: int):
         """Bottom block 1-4; view 4 (hardware) carries the gpu rows."""
         self.bottom.set_view(n)
+        self.tabs.set_active(n)
         self._update_footer()
 
     # --- keys (the TUI's q/g/r/1-4, plus c connect for this device's conf) ---
 
     def _update_footer(self):
+        # the tabs carry the view name now; the footer keeps the keys
         self.footer.set_text(
             "q quit · c connect · g grid " + ("on" if self._grid else "off")
-            + f" · r requests {self._n_recent}"
-            + f" · view {self.bottom.view + 1}/4"
-            + f" {VIEW_NAMES[self.bottom.view]}")
+            + f" · r requests {self._n_recent}")
 
     def _on_key(self, _ctl, keyval, _code, _state) -> bool:
         if keyval in (Gdk.KEY_q, Gdk.KEY_Q):
@@ -427,6 +561,7 @@ class MonitorWindow(Gtk.ApplicationWindow):
         self.status.update(st, sl, m)
         self.hero.update(st, sl, m)          # feeds the map too
         self.bottom.update(st, sl, m)
+        self.tabs.update_counts(st, sl, m)
         if not self._replaying:             # cached data never re-caches
             self._cache_ts = None           # live data is on screen now
             self._last_full = (st, sl, m)
