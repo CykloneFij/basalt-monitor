@@ -40,6 +40,24 @@ engine's web UI and TUI scripts use.
 `q` quit · `g` toggle the expert map · `r` cycle recent 5/10/20 ·
 `1`-`4` switch panel.
 
+## Code signing
+
+Windows releases are code-signed through the SignPath Foundation —
+free code signing for open source.  The policy:
+
+- Signed: the Windows portable zip's exe, and the installer once it
+  exists (M13).  Linux / Android artifacts are unsigned by design.
+- Publisher: the SignPath Foundation, signing on behalf of the
+  project's maintainer.
+- Requests go through CI (GitHub Actions) with the maintainer as the
+  sole approver; every request lands in the SignPath audit trail.
+- Assets on the releases page without a signature are pre-signing
+  builds.
+
+## License
+
+MIT — see `LICENSE`.
+
 ## Repository layout
 
 - `basalt_monitor/` — desktop app source: client, poller, heat model,
