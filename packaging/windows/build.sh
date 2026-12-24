@@ -5,7 +5,8 @@
 set -euo pipefail
 
 VERSION=$(python -c "import tomllib; print(tomllib.load(open('pyproject.toml', 'rb'))['project']['version'])")
-NAME="basalt-monitor-$VERSION-windows-x86_64"
+# house-style zip/folder name; the exe inside stays basalt-monitor.exe (spec)
+NAME="basalt_monitor-${VERSION}_x64_portable"
 BIN="$MSYSTEM_PREFIX/bin"
 
 # the runner's MSYS2 root is not C:/msys64, and spec-relative paths would
