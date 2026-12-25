@@ -1,5 +1,7 @@
 # Basalt monitor
 
+![Basalt monitor](docs/screenshot.png)
+
 A native monitor for the Basalt inference engine — a proper GUI app, not
 a terminal script. The desktop (GTK4 / Python) and Android (Kotlin /
 Compose) clients connect with an API key and poll the same endpoints the
@@ -29,11 +31,49 @@ engine's web UI and TUI scripts use.
 
 ## Install
 
-- Arch / CachyOS: the pacman package, or
-  `pip install basalt_monitor-0.1.0-py3-none-any.whl`
-  (GTK4 and pycairo come from the system).
-- Android: the signed APK on the releases page (minSdk 30).
-- First run asks for the engine URL and API key; both persist per device.
+Every artifact lives on the [v0.1.0 releases page](https://github.com/CykloneFij/basalt-monitor/releases/tag/v0.1.0).
+First run asks for the engine URL and API key; both persist per device.
+
+### Windows — portable, x64
+
+Nothing to install — extract the zip and run the exe inside:
+
+```powershell
+Invoke-WebRequest "https://github.com/CykloneFij/basalt-monitor/releases/download/v0.1.0/basalt_monitor-0.1.0_windows_x64_portable.zip" -OutFile basalt-monitor.zip
+Expand-Archive .\basalt-monitor.zip
+.\basalt_monitor-0.1.0_windows_x64_portable\basalt-monitor.exe
+```
+
+### Linux — pacman or pip
+
+Arch / CachyOS (GTK4 + pycairo come from the system):
+
+```bash
+sudo pacman -U "https://github.com/CykloneFij/basalt-monitor/releases/download/v0.1.0/basalt-monitor-0.1.0-4-x86_64.pkg.tar.zst"
+basalt-monitor
+```
+
+Anywhere with Python ≥ 3.12 + GTK4 + pycairo:
+
+```bash
+pip install "https://github.com/CykloneFij/basalt-monitor/releases/download/v0.1.0/basalt_monitor-0.1.0-py3-none-any.whl"
+basalt-monitor
+```
+
+### Android — arm64-v8a, Android 11+
+
+Signed APK, over USB or wireless adb:
+
+```bash
+adb install basalt_monitor-0.1.0_arm64-v8a.apk
+```
+
+## Requirements
+
+- A running Basalt engine and its API key — clients poll the same
+  local HTTP API the engine's web UI uses.
+- Windows 10/11 x64 (portable, nothing else) · Linux with Python
+  ≥ 3.12, GTK4 (tested on 4.24), pycairo · Android 11+ arm64-v8a.
 
 ## Desktop keys
 
