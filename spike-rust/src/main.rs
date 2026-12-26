@@ -1839,6 +1839,11 @@ fn main() {
     let geo = load_spike_geo();
     let mut opts = eframe::NativeOptions::default();
     let mut viewport = egui::ViewportBuilder::default().with_title("Basalt monitor (rust spike)");
+    // the house mark on taskbar/preview — without this eframe falls back
+    // to its built-in white "e" (the winres exe icon only covers Explorer)
+    if let Ok(ic) = eframe::icon_data::from_png_bytes(include_bytes!("../icon.png")) {
+        viewport = viewport.with_icon(std::sync::Arc::new(ic));
+    }
     viewport = match geo {
         Some((w, h, x, y)) => viewport.with_inner_size([w, h]).with_position([x, y]),
         None => viewport.with_inner_size([1280.0, 800.0]),
