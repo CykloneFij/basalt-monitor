@@ -13,7 +13,10 @@ import os
 from . import config
 
 TOOL = "monitor"
-DEFAULTS = {"view": 0, "grid": True, "recent": 5}
+# width/height: window size everywhere; x/y: win32 only — on Wayland the
+# compositor owns placement and GTK4 has no say in it
+DEFAULTS = {"view": 0, "grid": True, "recent": 5, "width": 0, "height": 0,
+            "x": 0, "y": 0}
 
 
 def load() -> dict:

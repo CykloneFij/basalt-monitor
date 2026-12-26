@@ -309,6 +309,80 @@ def _caption_hook(win):
     GLib.timeout_add(400, lambda: _dark_caption(win))
 
 
+def _win_hwnd(win):
+    """The Win32 hwnd of this window's toplevel, or None — best-effort,
+    the same enumeration _dark_caption uses."""
+    if sys.platform != "win32":
+        return None
+    try:
+        import ctypes
+        from ctypes import wintypes
+        u32 = ctypes.windll.user32
+        pid = u32.GetCurrentProcessId()
+        proc = ctypes.WINFUNCTYPE(ctypes.c_bool, wintypes.HWND, wintypes.LPARAM)
+        hits = []
+
+        def cb(hwnd, _l):
+            if not u32.IsWindowVisible(hwnd):
+                return True
+            n = u32.GetWindowTextLengthW(hwnd)
+            if n:
+                buf = ctypes.create_unicode_buffer(n + 1)
+                u32.GetWindowTextW(hwnd, buf, n + 1)
+                p = wintypes.DWORD()
+                u32.GetWindowThreadProcessId(hwnd, ctypes.byref(p))
+                if p.value == pid and buf.value == win.get_title():
+                    hits.append(hwnd)
+            return True
+
+        u32.EnumWindows(proc(cb), 0)
+        return hits[0] if hits else None
+    except Exception:
+        return None
+
+
+def _win_rect(win):
+    """(x, y) of the window's outer frame on win32, else None.  A
+    maximised window reports its zoomed rect, which is not worth
+    persisting, so that reads as None too."""
+    hwnd = _win_hwnd(win)
+    if hwnd is None:
+        return None
+    try:
+        import ctypes
+        from ctypes import wintypes
+        u32 = ctypes.windll.user32
+        if u32.IsZoomed(hwnd):
+            return None
+
+        class RECT(ctypes.Structure):
+            _fields_ = [("left", wintypes.LONG), ("top", wintypes.LONG),
+                        ("right", wintypes.LONG), ("bottom", wintypes.LONG)]
+
+        r = RECT()
+        if not u32.GetWindowRect(hwnd, ctypes.byref(r)):
+            return None
+        return (r.left, r.top)
+    except Exception:
+        return None
+
+
+def _win_place(win, x, y):
+    """Move the window so its outer frame sits at (x, y); True on
+    success.  Best-effort — silent on any failure."""
+    hwnd = _win_hwnd(win)
+    if hwnd is None:
+        return False
+    try:
+        import ctypes
+        u32 = ctypes.windll.user32
+        # SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE
+        return bool(u32.SetWindowPos(hwnd, 0, x, y, 0, 0,
+                                     0x0001 | 0x0004 | 0x0010))
+    except Exception:
+        return False
+
+
 class ViewTabs(Gtk.Box):
     """Bottom row: the four view pills — webui labels with their counts
     (sans label, mono count, hot tints) inside Android-style outlined
@@ -523,6 +597,14 @@ class MonitorWindow(Gtk.ApplicationWindow):
         self.map_area.set_visible(self._grid)
         self.bottom.set_recent(self._n_recent)
         self.set_view(saved["view"] if saved["view"] in (0, 1, 2, 3) else 0)
+        # window geometry: size everywhere; position win32-only (Wayland's
+        # compositor owns placement there).  0/0 means "never saved".
+        if saved["width"] > 0 and saved["height"] > 0:
+            self.set_default_size(saved["width"], saved["height"])
+        self._geo = (saved["x"], saved["y"])
+        self._geo_mid = None
+        if sys.platform == "win32" and (saved["x"] or saved["y"]):
+            self._geo_mid = self.connect("map", self._on_first_map)
         if url and key:
             self.poller = self._new_poller()   # a seeded pair dials at once
 
@@ -602,9 +684,33 @@ class MonitorWindow(Gtk.ApplicationWindow):
         self._update_footer()
         return True
 
+    def _on_first_map(self, _win):
+        """One-shot: place the window where it was left on first map;
+        retry once shortly after if the hwnd wasn't enumerable yet."""
+        if self._geo_mid is not None:
+            self.disconnect(self._geo_mid)
+            self._geo_mid = None
+        x, y = self._geo
+        if not _win_place(self, x, y):
+            GLib.timeout_add(400, lambda: _win_place(self, x, y))
+
     def _on_close_request(self, _win):
-        state.save({"view": self.bottom.view, "grid": self._grid,
-                    "recent": self._n_recent})
+        st = {"view": self.bottom.view, "grid": self._grid,
+              "recent": self._n_recent}
+        # start from what's saved; a maximised window reports screen-sized
+        # geometry, so for it (and for a lost win32 hwnd) the old values
+        # stand rather than a bogus snapshot
+        cur = state.load()
+        st["width"], st["height"] = cur["width"], cur["height"]
+        st["x"], st["y"] = cur["x"], cur["y"]
+        if not self.is_maximized():
+            st["width"] = self.get_allocated_width()
+            st["height"] = self.get_allocated_height()
+            if sys.platform == "win32":
+                pos = _win_rect(self)   # None when zoomed or unfindable
+                if pos:
+                    st["x"], st["y"] = pos
+        state.save(st)
         if self._last_full is not None:
             laststate.save(self._last_full)
         return False   # not blocked; the window closes
