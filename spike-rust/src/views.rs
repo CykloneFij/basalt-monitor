@@ -30,9 +30,35 @@ fn h3(ui: &mut egui::Ui, text: &str) {
 }
 
 /// A kv row: key left FG3 13, value right mono 13 FG, unit 12 FG3 after.
+/// Like the product's _kv, the key ellipsizes when the value is long, so a
+/// narrow column never lets the value collide with the key.
 fn kv(ui: &mut egui::Ui, k: &str, v: &str, unit: Option<&str>) {
     ui.horizontal(|ui| {
-        ui.label(txt(k, 13.0, c(palette::FG3)));
+        let gap = ui.spacing().item_spacing.x;
+        let (v_w, u_w) = ui.ctx().fonts(|fonts| {
+            let v_w = fonts
+                .layout_no_wrap(v.to_string(), FontId::monospace(13.0), Color32::TRANSPARENT)
+                .size()
+                .x;
+            let u_w = unit
+                .map(|u| {
+                    fonts
+                        .layout_no_wrap(
+                            u.to_string(),
+                            FontId::proportional(12.0),
+                            Color32::TRANSPARENT,
+                        )
+                        .size()
+                        .x
+                })
+                .unwrap_or(0.0);
+            (v_w, u_w)
+        });
+        let key_w = (ui.available_width() - v_w - u_w - 2.0 * gap).max(0.0);
+        let key = ellipsize(ui, k, FontId::proportional(13.0), key_w);
+        if !key.is_empty() {
+            ui.label(txt(&key, 13.0, c(palette::FG3)));
+        }
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             if let Some(u) = unit {
                 ui.label(txt(u, 12.0, c(palette::FG3)));
@@ -40,6 +66,42 @@ fn kv(ui: &mut egui::Ui, k: &str, v: &str, unit: Option<&str>) {
             ui.label(mt(v, 13.0, c(palette::FG)));
         });
     });
+}
+
+/// Truncate `text` to `max_w`, ending in "…"; empty when nothing fits
+/// (the product's _kv drops the key entirely in that case).
+fn ellipsize(ui: &egui::Ui, text: &str, font: FontId, max_w: f32) -> String {
+    if max_w <= 0.0 || text.is_empty() {
+        return String::new();
+    }
+    ui.ctx().fonts(|fonts| {
+        if fonts
+            .layout_no_wrap(text.to_string(), font.clone(), Color32::TRANSPARENT)
+            .size()
+            .x
+            <= max_w
+        {
+            return text.to_string();
+        }
+        let mut out = String::new();
+        for ch in text.chars() {
+            let cand = format!("{out}{ch}\u{2026}");
+            if fonts
+                .layout_no_wrap(cand.clone(), font.clone(), Color32::TRANSPARENT)
+                .size()
+                .x
+                > max_w
+            {
+                break;
+            }
+            out.push(ch);
+        }
+        if out.is_empty() {
+            String::new()
+        } else {
+            format!("{out}\u{2026}")
+        }
+    })
 }
 
 /// The figure row: big mono number + small unit, hot = ACCENT.
@@ -226,47 +288,92 @@ fn hex_cells(ui: &mut egui::Ui, parts: &[(Color32, f64)], h: f32) {
     }
 }
 
-/// A table with LINE_SOFT top borders per row; right-aligned columns.
-fn table(ui: &mut egui::Ui, id: &str, cols: &[(&str, bool)], rows: &[Vec<(String, Color32)>]) {
+/// A table with LINE_SOFT top borders per row. Columns are content-sized and
+/// packed left like the product's Gtk.Grid; right-aligned cells align within
+/// their own column, not against the row edge.
+fn table(ui: &mut egui::Ui, _id: &str, cols: &[(&str, bool)], rows: &[Vec<(String, Color32)>]) {
     let x0 = ui.cursor().min.x;
     let w = ui.available_width();
-    let mut tops: Vec<f32> = Vec::new();
-    egui::Grid::new(id)
-        .num_columns(cols.len())
-        .spacing([12.0, 6.0])
-        .show(ui, |ui| {
-            for (t, right) in cols.iter() {
-                let rt = txt(t, 12.0, c(palette::FG3));
-                if *right {
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        ui.label(rt);
-                    });
-                } else {
-                    ui.label(rt);
-                }
-            }
-            ui.end_row();
-            for row in rows {
-                tops.push(ui.cursor().min.y);
-                for (i, (cell, col)) in row.iter().enumerate() {
-                    let rt = mt(cell, 13.0, *col);
-                    if cols[i].1 {
-                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            ui.label(rt);
-                        });
-                    } else {
-                        ui.label(rt);
+    let col_gap = 12.0;
+    let row_gap = 6.0;
+    // Gtk.Grid sizes each column to its widest content: header or any cell.
+    let widths: Vec<f32> = ui.ctx().fonts(|fonts| {
+        cols.iter()
+            .enumerate()
+            .map(|(j, (t, _))| {
+                let mut cw = fonts
+                    .layout_no_wrap(
+                        t.to_string(),
+                        FontId::proportional(12.0),
+                        Color32::TRANSPARENT,
+                    )
+                    .size()
+                    .x;
+                for row in rows {
+                    if let Some((cell, _)) = row.get(j) {
+                        cw = cw.max(
+                            fonts
+                                .layout_no_wrap(
+                                    cell.clone(),
+                                    FontId::monospace(13.0),
+                                    Color32::TRANSPARENT,
+                                )
+                                .size()
+                                .x,
+                        );
                     }
                 }
-                ui.end_row();
-            }
+                cw
+            })
+            .collect()
+    });
+    let mut col_x: Vec<f32> = Vec::with_capacity(cols.len());
+    let mut cx = x0;
+    for &cw in &widths {
+        col_x.push(cx);
+        cx += cw + col_gap;
+    }
+    let mut y = ui.cursor().min.y;
+    let painter = ui.painter();
+    // header row
+    let mut hh = 0.0_f32;
+    for (j, (t, right)) in cols.iter().enumerate() {
+        let galley = ui.ctx().fonts(|fonts| {
+            fonts.layout_no_wrap(t.to_string(), FontId::proportional(12.0), c(palette::FG3))
         });
-    for &y in &tops {
-        ui.painter().add(egui::epaint::Shape::LineSegment {
+        hh = hh.max(galley.size().y);
+        let gx = if *right {
+            col_x[j] + widths[j] - galley.size().x
+        } else {
+            col_x[j]
+        };
+        painter.galley(egui::pos2(gx, y), galley, Color32::TRANSPARENT);
+    }
+    y += hh + row_gap;
+    // data rows, each with its LINE_SOFT top border
+    for row in rows {
+        painter.add(egui::epaint::Shape::LineSegment {
             points: [egui::pos2(x0, y), egui::pos2(x0 + w, y)],
             stroke: egui::Stroke::new(1.0_f32, c(palette::LINE_SOFT)),
         });
+        let mut rh = 0.0_f32;
+        for (j, (cell, col)) in row.iter().enumerate() {
+            let galley = ui
+                .ctx()
+                .fonts(|fonts| fonts.layout_no_wrap(cell.clone(), FontId::monospace(13.0), *col));
+            rh = rh.max(galley.size().y);
+            let gx = if cols[j].1 {
+                col_x[j] + widths[j] - galley.size().x
+            } else {
+                col_x[j]
+            };
+            painter.galley(egui::pos2(gx, y), galley, Color32::TRANSPARENT);
+        }
+        y += rh + row_gap;
     }
+    // reserve the painted band so following content flows below it
+    let h = (y - ui.cursor().min.y).max(0.0);
+    ui.allocate_exact_size(egui::vec2(w, h), egui::Sense::hover());
 }
 
 // ---------------------------------------------------------------- Requests
@@ -1225,23 +1332,22 @@ fn strip(ui: &mut egui::Ui, ser: &[Option<f64>], hist: &[Option<f64>], vmax: f64
             12.0,
             c(palette::FG3),
         ));
-        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            // accepts ≤ 0 read as absent, like the product's feed
-            let nums: Vec<f64> = hist
-                .iter()
-                .filter_map(|x| match x {
-                    Some(v) if *v > 0.0 => Some(*v),
-                    _ => None,
-                })
-                .collect();
-            if let Some(st) = f::stats(&nums) {
-                ui.label(txt(
-                    &format!("{:.2} tok / window", st.2),
-                    12.0,
-                    c(palette::FG3),
-                ));
-            }
-        });
+        // the product packs both head labels left, adjacent — no right anchor
+        // accepts ≤ 0 read as absent, like the product's feed
+        let nums: Vec<f64> = hist
+            .iter()
+            .filter_map(|x| match x {
+                Some(v) if *v > 0.0 => Some(*v),
+                _ => None,
+            })
+            .collect();
+        if let Some(st) = f::stats(&nums) {
+            ui.label(txt(
+                &format!("{:.2} tok / window", st.2),
+                12.0,
+                c(palette::FG3),
+            ));
+        }
     });
     if vmax <= 0.0 || ser.len() < 2 {
         return;
