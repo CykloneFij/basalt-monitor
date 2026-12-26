@@ -1177,8 +1177,12 @@ fn spark(ui: &mut egui::Ui, vals: &[f64], col: Color32, lo: f64, hi: f64, hline:
             )
         })
         .collect();
+    // the base line runs along the bottom edge, not corner to corner
     ui.painter().add(egui::epaint::Shape::LineSegment {
-        points: [rect.min, egui::pos2(rect.max.x, rect.max.y)],
+        points: [
+            egui::pos2(rect.min.x, rect.max.y),
+            egui::pos2(rect.max.x, rect.max.y),
+        ],
         stroke: Stroke::new(1.0, C(palette::LINE)),
     });
     if hline {
