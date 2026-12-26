@@ -4,9 +4,12 @@
 // Windows ships without a console window; --report lands beside the exe
 #![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
 mod api;
+mod fmts;
 mod heat;
 mod map;
+mod model;
 mod palette;
+mod views;
 
 use eframe::egui::{self, Color32, FontFamily, RichText, Stroke, Vec2};
 use serde_json::Value;
@@ -180,6 +183,10 @@ struct App {
     report: bool,
     first_frame: Option<Instant>,
     tab: usize,
+    base: String,
+    data: model::Data,
+    figs: std::collections::HashMap<i64, model::SlotFig>,
+    req_recent: usize,
 }
 
 fn parse(view: &mut View, st: &Value, m: &Value) {
@@ -414,13 +421,24 @@ impl eframe::App for App {
         if self.report && self.first_frame.is_none() {
             self.first_frame = Some(Instant::now());
         }
-        let (st, m, seq) = {
+        ctx.input(|i| {
+            if i.key_pressed(egui::Key::R) {
+                self.req_recent = match self.req_recent {
+                    5 => 10,
+                    10 => 20,
+                    _ => 5,
+                };
+            }
+        });
+        let (st, m, sl, seq) = {
             let g = self.shared.lock().unwrap();
-            (g.status.clone(), g.metrics.clone(), g.seq)
+            (g.status.clone(), g.metrics.clone(), g.slots.clone(), g.seq)
         };
         if seq != self.seq_seen && !m.is_null() {
             self.seq_seen = seq;
             parse(&mut self.view, &st, &m);
+            self.data = model::parse(&m, &sl);
+            model::remember(&mut self.figs, &self.data.slots);
             if std::env::var("BASALT_SPIKE_DEBUG").is_ok() {
                 eprintln!(
                     "dbg: tier={} recent={} routed={} tok_s={} hist_gpus={}",
@@ -483,17 +501,49 @@ impl eframe::App for App {
         // --- footer: keys + pills ---
         egui::TopBottomPanel::bottom("footer").show(ctx, |ui| {
             ui.add_space(6.0);
-            ui.colored_label(C(palette::FG3), "q quit · g grid on · r requests 10");
+            ui.colored_label(
+                C(palette::FG3),
+                format!("q quit · g grid on · r requests {}", self.req_recent),
+            );
             ui.add_space(4.0);
             ui.horizontal(|ui| {
-                let counts: [String; 5] = [
-                    format!("{}", self.view.req_count as u32),
-                    String::new(),
-                    format!("{} slot", self.view.slots_total as u32),
-                    format!("{} GPU", self.view.gpu.as_ref().map(|_| 1).unwrap_or(0)),
-                    String::new(),
+                // the product's drawTabs counts: queued-hot / n requests,
+                // stats blank, slots from /slots is_processing, GPUs from
+                // hardware.gpus, server none
+                let queued = self.data.live.queued;
+                let stotal = self.data.live.slots_total;
+                let sactive = self.data.slots.iter().filter(|s| s.processing).count();
+                let counts: [(String, bool); 5] = [
+                    if queued > 0.0 {
+                        (format!("{} queued", queued as i64), true)
+                    } else if self.data.reqs_all > 0 {
+                        (format!("{}", self.data.reqs_all), false)
+                    } else {
+                        (String::new(), false)
+                    },
+                    (String::new(), false),
+                    if sactive > 0 {
+                        (
+                            if stotal > 1.0 {
+                                format!("{} of {}", sactive, stotal as i64)
+                            } else {
+                                "1 active".to_string()
+                            },
+                            true,
+                        )
+                    } else if stotal > 1.0 {
+                        (String::new(), false)
+                    } else {
+                        ("1 slot".to_string(), false)
+                    },
+                    match self.data.ngpus {
+                        1 => ("1 GPU".to_string(), false),
+                        n if n > 1 => (format!("{} GPUs", n), false),
+                        _ => (String::new(), false),
+                    },
+                    (String::new(), false),
                 ];
-                for (idx, count) in counts.into_iter().enumerate() {
+                for (idx, (count, hot)) in counts.into_iter().enumerate() {
                     let label = PILL_NAMES[idx];
                     let active = idx == self.tab;
                     let body = ui.style().text_styles[&egui::TextStyle::Body].clone();
@@ -547,7 +597,11 @@ impl eframe::App for App {
                             egui::Align2::LEFT_CENTER,
                             count,
                             body,
-                            C(palette::FG3),
+                            if hot {
+                                C(palette::ACCENT)
+                            } else {
+                                C(palette::FG3)
+                            },
                         );
                     }
                     if resp.clicked {
@@ -566,23 +620,8 @@ impl eframe::App for App {
             // Scroll, don't overflow: at short window heights the central
             // content must never paint over the footer band.
             egui::ScrollArea::vertical().show(ui, |ui| {
-                if self.tab != 3 {
-                    // the spike builds the Hardware view only; the other
-                    // pills switch to a transparent placeholder, not fake
-                    // data.
-                    ui.add_space(40.0);
-                    ui.horizontal(|ui| {
-                        ui.colored_label(C(palette::FG2), PILL_NAMES[self.tab]);
-                        ui.colored_label(C(palette::FG3), " view");
-                    });
-                    ui.colored_label(
-                        C(palette::FG3),
-                        "not in spike scope — the spike probes the Hardware view",
-                    );
-                    return;
-                }
                 let v = &self.view;
-                // --- top strip ---
+                // --- top strip: always visible, like the product's header ---
                 ui.horizontal(|ui| {
                     ui.label(RichText::new("basalt ").color(C(palette::FG3)));
                     ui.label(RichText::new(&v.model).strong().color(C(palette::FG)));
@@ -602,6 +641,17 @@ impl eframe::App for App {
                         ),
                     );
                 });
+                if self.tab != 3 {
+                    // the four non-Hardware views, ported from the product
+                    let now = fmts::now();
+                    match self.tab {
+                        0 => views::requests(ui, &self.data, self.req_recent, now),
+                        1 => views::stats(ui, &self.data),
+                        2 => views::slots(ui, &self.data, &self.figs, now),
+                        _ => views::server(ui, &self.data, &self.base, &v.version),
+                    }
+                    return;
+                }
 
                 // --- hero row: three columns.  The map column is tallest and
                 // sets the row height, like the product's flexing chart row.
@@ -1221,10 +1271,19 @@ fn metric_row(
     ui.add_space(4.0);
 }
 
-/// sbChart parity: fixed-axis line with a gradient tint under it
+/// sbChart parity: fixed-axis line with a per-segment gradient tint
 /// (.16 at the segment top fading to .02 at the bottom), the LINE base
-/// line at the bottom and, when asked, the dashed BASALT_500 limit line.
-fn spark(ui: &mut egui::Ui, vals: &[f64], col: Color32, lo: f64, hi: f64, hline: bool, h: f32) {
+/// line at the bottom, the dashed BASALT_500 limit line when asked, and
+/// None breaking both the line and the fill like the product's sbChart.
+pub fn spark_opt(
+    ui: &mut egui::Ui,
+    vals: &[Option<f64>],
+    col: Color32,
+    lo: f64,
+    hi: f64,
+    hline: bool,
+    h: f32,
+) {
     let w = ui.available_width().min(600.0);
     let (rect, _) = ui.allocate_exact_size(Vec2::new(w, h), egui::Sense::hover());
     if vals.len() < 2 || hi <= lo {
@@ -1232,24 +1291,20 @@ fn spark(ui: &mut egui::Ui, vals: &[f64], col: Color32, lo: f64, hi: f64, hline:
     }
     let span = hi - lo;
     let n = vals.len() as f32 - 1.0;
-    let pts: Vec<egui::Pos2> = vals
-        .iter()
-        .enumerate()
-        .map(|(i, v)| {
-            let frac = ((100.0 - (v - lo) / span * 100.0).clamp(1.0, 99.0)) as f32;
-            egui::pos2(
-                rect.min.x + rect.width() * (i as f32 / n),
-                rect.min.y + frac / 100.0 * rect.height(),
-            )
-        })
-        .collect();
+    let pt = |i: usize, v: f64| {
+        let frac = ((100.0 - (v - lo) / span * 100.0).clamp(1.0, 99.0)) as f32;
+        egui::pos2(
+            rect.min.x + rect.width() * (i as f32 / n),
+            rect.min.y + frac / 100.0 * rect.height(),
+        )
+    };
     // the base line runs along the bottom edge, not corner to corner
     ui.painter().add(egui::epaint::Shape::LineSegment {
         points: [
             egui::pos2(rect.min.x, rect.max.y),
             egui::pos2(rect.max.x, rect.max.y),
         ],
-        stroke: Stroke::new(1.0, C(palette::LINE)),
+        stroke: Stroke::new(1.0_f32, C(palette::LINE)),
     });
     if hline {
         let y = rect.min.y + 1.0;
@@ -1258,7 +1313,7 @@ fn spark(ui: &mut egui::Ui, vals: &[f64], col: Color32, lo: f64, hi: f64, hline:
             let x2 = (x + 2.0).min(rect.max.x);
             ui.painter().add(egui::epaint::Shape::LineSegment {
                 points: [egui::pos2(x, y), egui::pos2(x2, y)],
-                stroke: Stroke::new(1.0, C(palette::BASALT_500)),
+                stroke: Stroke::new(1.0_f32, C(palette::BASALT_500)),
             });
             x = x2 + 3.0;
         }
@@ -1269,44 +1324,76 @@ fn spark(ui: &mut egui::Ui, vals: &[f64], col: Color32, lo: f64, hi: f64, hline:
     } else {
         (154, 164, 173)
     };
-    let top = pts.iter().map(|p| p.y).fold(f32::MAX, f32::min);
-    let ramp = |y: f32| {
-        let f = if rect.max.y > top {
-            (y - top) / (rect.max.y - top)
-        } else {
-            0.0
-        };
-        0.16 + (0.02 - 0.16) * f.clamp(0.0, 1.0)
-    };
-    let mut mesh = egui::epaint::Mesh::default();
-    for pair in pts.windows(2) {
-        let (a, b) = (pair[0], pair[1]);
-        let base = mesh.vertices.len() as u32;
-        for (p, bot) in [(a, false), (b, false), (a, true), (b, true)] {
-            let alpha = if bot { 0.02 } else { ramp(p.y) };
-            mesh.vertices.push(egui::epaint::Vertex {
-                pos: egui::pos2(p.x, if bot { rect.max.y } else { p.y }),
-                uv: egui::pos2(0.0, 0.0),
-                color: Color32::from_rgba_unmultiplied(
-                    tint.0,
-                    tint.1,
-                    tint.2,
-                    (alpha * 255.0) as u8,
-                ),
-            });
+    // split into runs at None; each run fills its own gradient box
+    let mut runs: Vec<Vec<egui::Pos2>> = Vec::new();
+    let mut run: Vec<egui::Pos2> = Vec::new();
+    for (i, v) in vals.iter().enumerate() {
+        match v {
+            Some(v) => run.push(pt(i, *v)),
+            None => {
+                if run.len() > 1 {
+                    runs.push(std::mem::take(&mut run));
+                }
+            }
         }
-        mesh.indices
-            .extend_from_slice(&[base, base + 1, base + 2, base + 1, base + 3, base + 2]);
     }
-    if !mesh.vertices.is_empty() {
-        ui.painter().add(egui::epaint::Shape::Mesh(mesh));
+    if run.len() > 1 {
+        runs.push(run);
     }
-    ui.painter().add(egui::epaint::PathShape {
-        points: pts,
-        closed: false,
-        fill: Color32::TRANSPARENT,
-        stroke: Stroke::new(1.5, col),
-    });
+    for seg in &runs {
+        let top = seg.iter().map(|p| p.y).fold(f32::MAX, f32::min);
+        let ramp = |y: f32| {
+            let fr = if rect.max.y > top {
+                (y - top) / (rect.max.y - top)
+            } else {
+                0.0
+            };
+            0.16 + (0.02 - 0.16) * fr.clamp(0.0, 1.0)
+        };
+        let mut mesh = egui::epaint::Mesh::default();
+        for pair in seg.windows(2) {
+            let (a, b) = (pair[0], pair[1]);
+            let base = mesh.vertices.len() as u32;
+            for (p, bot) in [(a, false), (b, false), (a, true), (b, true)] {
+                let alpha = if bot { 0.02 } else { ramp(p.y) };
+                mesh.vertices.push(egui::epaint::Vertex {
+                    pos: egui::pos2(p.x, if bot { rect.max.y } else { p.y }),
+                    uv: egui::pos2(0.0, 0.0),
+                    color: Color32::from_rgba_unmultiplied(
+                        tint.0,
+                        tint.1,
+                        tint.2,
+                        (alpha * 255.0) as u8,
+                    ),
+                });
+            }
+            mesh.indices.extend_from_slice(&[
+                base,
+                base + 1,
+                base + 2,
+                base + 1,
+                base + 3,
+                base + 2,
+            ]);
+        }
+        if !mesh.vertices.is_empty() {
+            ui.painter().add(egui::epaint::Shape::Mesh(mesh));
+        }
+    }
+    for pts in runs {
+        ui.painter().add(egui::epaint::PathShape {
+            points: pts,
+            closed: false,
+            fill: Color32::TRANSPARENT,
+            stroke: Stroke::new(1.5_f32, col),
+        });
+    }
+}
+
+/// The plain-f64 wrapper the Hardware view's rows call.
+pub fn spark(ui: &mut egui::Ui, vals: &[f64], col: Color32, lo: f64, hi: f64, hline: bool, h: f32) {
+    let opts: Vec<Option<f64>> = vals.iter().map(|v| Some(*v)).collect();
+    spark_opt(ui, &opts, col, lo, hi, hline, h);
 }
 
 fn avg(v: &[f64]) -> f64 {
@@ -1402,7 +1489,11 @@ fn main() {
         last: None,
         report,
         first_frame: None,
-        tab: 3, // Hardware: the spike's one real view
+        tab: 3, // start on Hardware, the spike's first view
+        base,
+        data: model::Data::default(),
+        figs: std::collections::HashMap::new(),
+        req_recent: 5,
     };
     eframe::run_native(
         "basalt-monitor-spike",

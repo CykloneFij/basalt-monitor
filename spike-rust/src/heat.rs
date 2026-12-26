@@ -58,7 +58,7 @@ impl HeatField {
     fn target(&self, i: usize) -> f32 {
         match &self.rate {
             None => 0.0,
-            Some(r) => (((r[i] - self.base) / self.scale)).clamp(0.0, 1.0),
+            Some(r) => ((r[i] - self.base) / self.scale).clamp(0.0, 1.0),
         }
     }
 

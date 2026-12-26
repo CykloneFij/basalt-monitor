@@ -28,10 +28,20 @@ pub fn layout(n: usize, w: f32, h: f32) -> Lay {
             let w_h = ((h - r as f32 * GAP * 0.87) / (r as f32 * 0.75 + 0.25)) / 1.1547;
             let w = w_w.max(3.0).min(w_h);
             if best.as_ref().map_or(true, |b| w > b.w + 0.01) {
-                best = Some(Lay { c, r, w, h: w * 1.1547 });
+                best = Some(Lay {
+                    c,
+                    r,
+                    w,
+                    h: w * 1.1547,
+                });
             }
         }
-        return best.unwrap_or(Lay { c: 36, r: 16, w: 8.0, h: 9.2 });
+        return best.unwrap_or(Lay {
+            c: 36,
+            r: 16,
+            w: 8.0,
+            h: 9.2,
+        });
     }
     let mut best: Option<Lay> = None;
     for c in 8..91 {
@@ -45,7 +55,12 @@ pub fn layout(n: usize, w: f32, h: f32) -> Lay {
             }
         }
     }
-    best.unwrap_or(Lay { c: 40, r: (n as f32 / 40.0).ceil() as usize, w: 8.0, h: 9.2 })
+    best.unwrap_or(Lay {
+        c: 40,
+        r: (n as f32 / 40.0).ceil() as usize,
+        w: 8.0,
+        h: 9.2,
+    })
 }
 
 /// Hex-cell buffer + its texture.  The map is opaque, so alpha stays 255.
@@ -56,7 +71,10 @@ pub struct Raster {
 
 impl Raster {
     pub fn new() -> Self {
-        Raster { buf: Vec::new(), tex: None }
+        Raster {
+            buf: Vec::new(),
+            tex: None,
+        }
     }
 }
 
@@ -79,10 +97,22 @@ fn blend(buf: &mut [u8], w: usize, x: usize, y: usize, c: Color32, a: u32, add: 
 /// is the intersection of three slab pairs; apo = R * sqrt(3)/2.
 #[inline]
 fn hex_m(dx: f32, dy: f32) -> f32 {
-    dx.abs().max((0.5 * dx + S3 * dy).abs()).max((0.5 * dx - S3 * dy).abs())
+    dx.abs()
+        .max((0.5 * dx + S3 * dy).abs())
+        .max((0.5 * dx - S3 * dy).abs())
 }
 
-fn hex_fill(buf: &mut [u8], w: usize, h: usize, cx: f32, cy: f32, r: f32, c: Color32, a: u32, add: bool) {
+fn hex_fill(
+    buf: &mut [u8],
+    w: usize,
+    h: usize,
+    cx: f32,
+    cy: f32,
+    r: f32,
+    c: Color32,
+    a: u32,
+    add: bool,
+) {
     let apo = r * S3;
     let x0 = (cx - r - 1.0).max(0.0) as usize;
     let x1 = ((cx + r + 2.0) as usize).min(w);
@@ -99,7 +129,17 @@ fn hex_fill(buf: &mut [u8], w: usize, h: usize, cx: f32, cy: f32, r: f32, c: Col
 }
 
 /// A 1px cairo stroke centred on the hex boundary (line width 1).
-fn hex_stroke(buf: &mut [u8], w: usize, h: usize, cx: f32, cy: f32, r: f32, c: Color32, a: u32, add: bool) {
+fn hex_stroke(
+    buf: &mut [u8],
+    w: usize,
+    h: usize,
+    cx: f32,
+    cy: f32,
+    r: f32,
+    c: Color32,
+    a: u32,
+    add: bool,
+) {
     let apo = r * S3;
     let x0 = (cx - r - 1.0).max(0.0) as usize;
     let x1 = ((cx + r + 2.0) as usize).min(w);
@@ -160,15 +200,23 @@ pub fn draw(
     for i in 0..n {
         let row = i / lay.c;
         let col = i % lay.c;
-        xs.push(area.min.x + 1.0 + lay.w / 2.0 + col as f32 * sx
-            + if row % 2 == 1 { sx / 2.0 } else { 0.0 });
+        xs.push(
+            area.min.x
+                + 1.0
+                + lay.w / 2.0
+                + col as f32 * sx
+                + if row % 2 == 1 { sx / 2.0 } else { 0.0 },
+        );
         ys.push(area.min.y + oy + lay.h / 2.0 + row as f32 * sy);
     }
     // --- stone pass ---
     let med = {
         let mut s: Vec<f64> = recent.iter().cloned().collect();
         s.sort_by(|a, b| a.partial_cmp(b).unwrap());
-        s.get(s.len() / 2).copied().filter(|m| *m > 0.0).unwrap_or(1.0)
+        s.get(s.len() / 2)
+            .copied()
+            .filter(|m| *m > 0.0)
+            .unwrap_or(1.0)
     };
     let R = lay.h / 2.0;
     for i in 0..n {
@@ -222,10 +270,10 @@ pub fn draw(
     let img = ColorImage::from_rgba_unmultiplied([w, h], buf);
     match r.tex.clone() {
         None => r.tex = Some(ctx.load_texture("spike-map", img, egui::TextureOptions::LINEAR)),
-        Some(h) => ctx
-            .tex_manager()
-            .write()
-            .set(h.id(), egui::epaint::ImageDelta::full(img, egui::TextureOptions::LINEAR)),
+        Some(h) => ctx.tex_manager().write().set(
+            h.id(),
+            egui::epaint::ImageDelta::full(img, egui::TextureOptions::LINEAR),
+        ),
     }
     painter.image(
         r.tex.as_ref().unwrap().id(),

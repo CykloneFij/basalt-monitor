@@ -23,6 +23,13 @@ pub const FG3: &str = "#7E8993";
 pub const ACCENT: &str = "#FF7A3D";
 pub const WARN: &str = "#E9C341";
 pub const OK: &str = "#A3B84B";
+pub const ERR: &str = "#D93A5B";
+pub const LINE_SOFT: &str = "#14191E"; // table row borders
+pub const GREY_50: &str = "#535A60"; // stats bar bottom
+pub const GREY_60: &str = "#61686F"; // stats legend swatch
+
+// palette.py TIER — expert tiers, slot lookups
+pub const TIER: [&str; 4] = ["#C2CAD0", "#9A86E0", "#5E6A75", "#E9C341"];
 
 // expert tiers (map stone fills / strokes), palette.py TIER_MAP_*
 pub fn tier_fill(t: u64) -> &'static str {
