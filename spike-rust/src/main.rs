@@ -678,9 +678,7 @@ impl eframe::App for App {
                 let agent_busy = *self.agent.lock().unwrap();
                 if let Some(busy) = agent_busy {
                     ui.horizontal(|ui| {
-                        ui.label(
-                            RichText::new("opencode").strong().color(C(palette::FG)),
-                        );
+                        ui.label(RichText::new("opencode").strong().color(C(palette::FG)));
                         ui.colored_label(C(palette::FG3), "  ·  ");
                         let (word, col) = if busy {
                             ("working", palette::OK)
@@ -1158,40 +1156,53 @@ impl eframe::App for App {
                     ui.horizontal(|ui| {
                         ui.add_space(12.0);
                         ui.vertical(|ui| {
+                            // pin the body: fields sized off available
+                            // width let the content dictate the window,
+                            // which stretched it to app width (2026-12-26)
+                            ui.set_width(420.0);
                             ui.spacing_mut().item_spacing.y = 6.0;
                             ui.label("Server url");
                             ui.add_sized(
                                 [ui.available_width(), 34.0],
-                                egui::TextEdit::singleline(&mut self.f_url),
+                                egui::TextEdit::singleline(&mut self.f_url)
+                                    .horizontal_align(egui::Align::Center)
+                                    .vertical_align(egui::Align::Center),
                             );
                             ui.add_space(4.0);
                             ui.label("API key");
                             if self.show_key {
                                 ui.add_sized(
                                     [ui.available_width(), 34.0],
-                                    egui::TextEdit::singleline(&mut self.f_key),
+                                    egui::TextEdit::singleline(&mut self.f_key)
+                                        .horizontal_align(egui::Align::Center)
+                                        .vertical_align(egui::Align::Center),
                                 );
                             } else {
                                 ui.add_sized(
                                     [ui.available_width(), 34.0],
                                     egui::TextEdit::singleline(&mut self.f_key)
-                                        .password(true),
+                                        .password(true)
+                                        .horizontal_align(egui::Align::Center)
+                                        .vertical_align(egui::Align::Center),
                                 );
                             }
                             ui.checkbox(&mut self.show_key, "show key");
                             ui.add_space(4.0);
                             ui.label(
-                                RichText::new("OpenCode mirror (optional)")
-                                    .color(C(palette::FG3)),
+                                RichText::new("OpenCode mirror (optional)").color(C(palette::FG3)),
                             );
                             ui.add_sized(
                                 [ui.available_width(), 34.0],
-                                egui::TextEdit::singleline(&mut self.f_agent_url),
+                                egui::TextEdit::singleline(&mut self.f_agent_url)
+                                    .horizontal_align(egui::Align::Center)
+                                    .vertical_align(egui::Align::Center),
                             );
                             ui.add_sized(
                                 [ui.available_width(), 34.0],
                                 egui::TextEdit::singleline(&mut self.f_agent_pass)
-                                    .password(true),
+                                    .password(true)
+                                    .horizontal_align(egui::Align::Center)
+                                    .vertical_align(egui::Align::Center),
                             );
                             if !self.connect_err.is_empty() {
                                 ui.colored_label(C(palette::ERR), &self.connect_err);
@@ -1661,10 +1672,7 @@ fn save_conf(url: &str, key: &str) {
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-            let _ = std::fs::set_permissions(
-                &tmp,
-                std::fs::Permissions::from_mode(0o600),
-            );
+            let _ = std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600));
         }
         let _ = std::fs::rename(&tmp, dir.join("config.json"));
     }
@@ -1696,8 +1704,14 @@ fn load_agent() -> (String, String) {
         .and_then(|s| serde_json::from_str::<Value>(&s).ok());
     match data {
         Some(d) => (
-            d.get("url").and_then(|v| v.as_str()).unwrap_or("").to_string(),
-            d.get("password").and_then(|v| v.as_str()).unwrap_or("").to_string(),
+            d.get("url")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string(),
+            d.get("password")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string(),
         ),
         None => (String::new(), String::new()),
     }

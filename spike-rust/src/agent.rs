@@ -18,8 +18,7 @@ pub fn new_shared() -> Shared {
 /// with the stdlib; the spike keeps its dependency footprint as-is and
 /// encodes directly — RFC 4648's alphabet is all it needs.
 fn basic_auth(password: &str) -> String {
-    const ALPHA: &[u8] =
-        b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    const ALPHA: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let raw = format!("opencode:{}", password).into_bytes();
     let mut out = String::with_capacity((raw.len() + 2) / 3 * 4);
     for c in raw.chunks(3) {
@@ -68,13 +67,11 @@ fn pick(data: &[Value]) -> Option<bool> {
             .and_then(|v| v.as_f64())
             .unwrap_or(0.0)
     };
-    let best = pool
-        .into_iter()
-        .max_by(|a, b| {
-            updated(a)
-                .partial_cmp(&updated(b))
-                .unwrap_or(std::cmp::Ordering::Equal)
-        })?;
+    let best = pool.into_iter().max_by(|a, b| {
+        updated(a)
+            .partial_cmp(&updated(b))
+            .unwrap_or(std::cmp::Ordering::Equal)
+    })?;
     Some(busy(best))
 }
 
