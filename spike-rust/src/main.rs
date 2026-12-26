@@ -1,6 +1,8 @@
 //! M15 spike: egui probe of the basalt-monitor Hardware view.
 //! Same palette, same heat model, same layout intent as the GTK4 app —
 //! here to measure build/packaging/size/RAM, not to replace it.
+// Windows ships without a console window; --report lands beside the exe
+#![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
 mod api;
 mod heat;
 mod map;
@@ -608,7 +610,12 @@ impl eframe::App for App {
                 // leftover height instead of sitting at a fixed 18 px. ---
                 let hsp = ui.spacing().item_spacing.x;
                 let col_w = (ui.available_width() - 2.0 * hsp) / 3.0;
-                let map_h = col_w * 0.9;
+                // the product's map column measures ~20% narrower than an
+                // even third, and its map height is pinned at 300
+                // (status.py set_size_request(-1, 300))
+                let map_w = col_w * 0.83;
+                let side_w = (ui.available_width() - 2.0 * hsp - map_w) / 2.0;
+                let map_h = 300.0;
                 let row_h = map_h + 110.0; // map column's chrome above/below map
                 ui.allocate_ui_at_rect(
                     egui::Rect::from_min_size(
@@ -616,8 +623,9 @@ impl eframe::App for App {
                         Vec2::new(ui.available_width(), row_h),
                     ),
                     |ui| {
-                        ui.columns(3, |cols| {
-                            cols[0].vertical(|ui| {
+                        ui.horizontal(|ui| {
+                            ui.vertical(|ui| {
+                                ui.set_width(side_w);
                                 let dec_txt = if v.dec_has {
                                     format!("{:.1}", v.decode)
                                 } else {
@@ -651,7 +659,8 @@ impl eframe::App for App {
                                     h,
                                 );
                             });
-                            cols[1].vertical(|ui| {
+                            ui.vertical(|ui| {
+                                ui.set_width(side_w);
                                 let pre_txt = if v.pre_has {
                                     commas(v.prefill)
                                 } else {
@@ -682,7 +691,8 @@ impl eframe::App for App {
                                     h,
                                 );
                             });
-                            cols[2].vertical(|ui| {
+                            ui.vertical(|ui| {
+                                ui.set_width(map_w);
                                 hero_col(
                                     ui,
                                     "EXPERTS",
@@ -700,9 +710,8 @@ impl eframe::App for App {
                                     ui.colored_label(C(palette::FG3), "CPU");
                                     ui.colored_label(C(palette::FG2), format!("{:.1}%", v.cpu_pct));
                                 });
-                                let mw = ui.available_width();
                                 let (rect, _) = ui.allocate_exact_size(
-                                    Vec2::new(mw, mw * 0.9),
+                                    Vec2::new(map_w, map_h),
                                     egui::Sense::hover(),
                                 );
                                 let mut field_guard = &mut self.field;
@@ -1030,8 +1039,20 @@ impl eframe::App for App {
                         .process(sysinfo::Pid::from_u32(std::process::id()))
                         .map(|p| p.memory() as f64 / (1 << 20) as f64)
                         .unwrap_or(0.0);
-                    println!("first_frame_ms: {:.0}", f.elapsed().as_millis());
-                    println!("idle_rss_mib: {:.0}", rss);
+                    let lines = format!(
+                        "first_frame_ms: {:.0}\nidle_rss_mib: {:.0}\n",
+                        f.elapsed().as_millis(),
+                        rss
+                    );
+                    println!("{}", lines.trim_end());
+                    // no console on Windows: the report also lands beside
+                    // the exe as spike-report.txt
+                    if let Some(dir) = std::env::current_exe()
+                        .ok()
+                        .and_then(|e| e.parent().map(|p| p.to_owned()))
+                    {
+                        let _ = std::fs::write(dir.join("spike-report.txt"), &lines);
+                    }
                     ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                     self.report = false;
                 }
