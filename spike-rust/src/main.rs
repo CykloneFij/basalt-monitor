@@ -712,15 +712,55 @@ fn arg(args: &[String], flag: &str) -> Option<String> {
     args.iter().position(|a| a == flag).and_then(|i| args.get(i + 1).cloned())
 }
 
+/// The product's connection conf — {"url", "key"} under the config dir,
+/// same expansion the product uses (XDG_CONFIG_HOME or ~/.config; on
+/// Windows ~ is USERPROFILE).  Lets the spike dial whatever the product
+/// on this device is configured for, zero-config.
+fn product_conf() -> (String, String) {
+    let home = || {
+        std::env::var_os("HOME")
+            .or_else(|| std::env::var_os("USERPROFILE"))
+            .map(std::path::PathBuf::from)
+    };
+    let dir = std::env::var_os("XDG_CONFIG_HOME")
+        .map(std::path::PathBuf::from)
+        .or_else(|| home().map(|h| h.join(".config")))
+        .unwrap_or_default();
+    let data = std::fs::read_to_string(dir.join("basalt-monitor").join("config.json"))
+        .ok()
+        .and_then(|s| serde_json::from_str::<Value>(&s).ok());
+    let field = |d: &Value, k: &str| {
+        d.get(k)
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string()
+    };
+    match &data {
+        Some(d) => (field(d, "url"), field(d, "key")),
+        None => (String::new(), String::new()),
+    }
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().collect();
-    let base = arg(&args, "--base").unwrap_or_else(|| "http://127.0.0.1:8080".into());
-    let key_file =
-        arg(&args, "--key-file").unwrap_or_else(|| "/mnt/data/strata/api-key.txt".into());
     let report = args.iter().any(|a| a == "--report");
-    let key = std::fs::read_to_string(&key_file)
-        .map(|k| k.trim().to_string())
-        .unwrap_or_default();
+    let conf = product_conf();
+    let base = arg(&args, "--base").unwrap_or_else(|| {
+        if conf.0.is_empty() {
+            "http://127.0.0.1:8080".into()
+        } else {
+            conf.0.clone()
+        }
+    });
+    let key = match arg(&args, "--key-file") {
+        Some(kf) => std::fs::read_to_string(&kf)
+            .map(|k| k.trim().to_string())
+            .unwrap_or_default(),
+        None if !conf.1.is_empty() => conf.1,
+        None => std::fs::read_to_string("/mnt/data/strata/api-key.txt")
+            .map(|k| k.trim().to_string())
+            .unwrap_or_default(),
+    };
     let shared = api::new_shared();
     {
         let b = base.clone();
