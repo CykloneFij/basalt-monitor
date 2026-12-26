@@ -1154,53 +1154,67 @@ impl eframe::App for App {
                 .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
                 .default_width(460.0)
                 .show(ctx, |ui| {
-                    ui.label("Server url");
-                    ui.add_sized(
-                        [ui.available_width(), 0.0],
-                        egui::TextEdit::singleline(&mut self.f_url),
-                    );
-                    ui.add_space(6.0);
-                    ui.label("API key");
-                    if self.show_key {
-                        ui.add_sized(
-                            [ui.available_width(), 0.0],
-                            egui::TextEdit::singleline(&mut self.f_key),
-                        );
-                    } else {
-                        ui.add_sized(
-                            [ui.available_width(), 0.0],
-                            egui::TextEdit::singleline(&mut self.f_key).password(true),
-                        );
-                    }
-                    ui.checkbox(&mut self.show_key, "show key");
-                    ui.add_space(8.0);
-                    ui.label(
-                        RichText::new("OpenCode mirror (optional)").color(C(palette::FG3)),
-                    );
-                    ui.add_space(2.0);
-                    ui.add_sized(
-                        [ui.available_width(), 0.0],
-                        egui::TextEdit::singleline(&mut self.f_agent_url),
-                    );
-                    ui.add_sized(
-                        [ui.available_width(), 0.0],
-                        egui::TextEdit::singleline(&mut self.f_agent_pass).password(true),
-                    );
-                    if !self.connect_err.is_empty() {
-                        ui.colored_label(C(palette::ERR), &self.connect_err);
-                    }
-                    ui.add_space(8.0);
+                    ui.add_space(4.0);
                     ui.horizontal(|ui| {
-                        if ui
-                            .add(egui::Button::new("Connect").fill(C(palette::ACCENT)))
-                            .clicked()
-                        {
-                            do_connect = true;
-                        }
-                        if ui.button("Cancel").clicked() {
-                            cancelled = true;
-                        }
+                        ui.add_space(12.0);
+                        ui.vertical(|ui| {
+                            ui.spacing_mut().item_spacing.y = 6.0;
+                            ui.label("Server url");
+                            ui.add_sized(
+                                [ui.available_width(), 34.0],
+                                egui::TextEdit::singleline(&mut self.f_url),
+                            );
+                            ui.add_space(4.0);
+                            ui.label("API key");
+                            if self.show_key {
+                                ui.add_sized(
+                                    [ui.available_width(), 34.0],
+                                    egui::TextEdit::singleline(&mut self.f_key),
+                                );
+                            } else {
+                                ui.add_sized(
+                                    [ui.available_width(), 34.0],
+                                    egui::TextEdit::singleline(&mut self.f_key)
+                                        .password(true),
+                                );
+                            }
+                            ui.checkbox(&mut self.show_key, "show key");
+                            ui.add_space(4.0);
+                            ui.label(
+                                RichText::new("OpenCode mirror (optional)")
+                                    .color(C(palette::FG3)),
+                            );
+                            ui.add_sized(
+                                [ui.available_width(), 34.0],
+                                egui::TextEdit::singleline(&mut self.f_agent_url),
+                            );
+                            ui.add_sized(
+                                [ui.available_width(), 34.0],
+                                egui::TextEdit::singleline(&mut self.f_agent_pass)
+                                    .password(true),
+                            );
+                            if !self.connect_err.is_empty() {
+                                ui.colored_label(C(palette::ERR), &self.connect_err);
+                            }
+                            ui.add_space(4.0);
+                            ui.horizontal(|ui| {
+                                let connect = ui.add_sized(
+                                    [96.0, 30.0],
+                                    egui::Button::new("Connect").fill(C(palette::ACCENT)),
+                                );
+                                let cancel =
+                                    ui.add_sized([96.0, 30.0], egui::Button::new("Cancel"));
+                                if connect.clicked() {
+                                    do_connect = true;
+                                }
+                                if cancel.clicked() {
+                                    cancelled = true;
+                                }
+                            });
+                        });
+                        ui.add_space(12.0);
                     });
+                    ui.add_space(4.0);
                 });
             if !win_open || cancelled {
                 self.connect_open = false;
@@ -1771,7 +1785,12 @@ fn main() {
             let mut vis = egui::Visuals::dark();
             vis.window_fill = C(palette::BG);
             vis.panel_fill = C(palette::BG);
-            vis.extreme_bg_color = C(palette::SURFACE);
+            // the dialog's entries: a raised fill plus a grey outline.
+            // On the near-black window the default SURFACE fill and the
+            // theme's transparent stroke made them read as bare window —
+            // "can't see the fields" on the laptop, 2026-12-26.
+            vis.extreme_bg_color = C(palette::RAISED);
+            vis.widgets.inactive.bg_stroke = Stroke::new(1.0, C(palette::GREY_50));
             cc.egui_ctx.set_visuals(vis);
             Box::new(app)
         }),
