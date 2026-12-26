@@ -96,6 +96,8 @@ struct View {
     decode_h: Vec<f64>,
     prefill: f64,
     prefill_h: Vec<f64>,
+    dec_qual: String,
+    pre_qual: String,
     experts_pct: f64,
     over_pcie: f64,
     vram_used: f64,
@@ -128,6 +130,8 @@ impl View {
             decode_h: vec![],
             prefill: 0.0,
             prefill_h: vec![],
+            dec_qual: String::new(),
+            pre_qual: String::new(),
             experts_pct: 0.0,
             over_pcie: 0.0,
             vram_used: 0.0,
@@ -164,26 +168,79 @@ struct App {
 }
 
 fn parse(view: &mut View, st: &Value, m: &Value) {
-    view.model = g(st, &["model"]).and_then(|x| x.as_str()).unwrap_or("—").to_string();
-    view.version = g(m, &["engine", "version"]).and_then(|x| x.as_str()).unwrap_or("—").to_string();
+    view.model = g(st, &["model"])
+        .and_then(|x| x.as_str())
+        .unwrap_or("—")
+        .to_string();
+    view.version = g(m, &["engine", "version"])
+        .and_then(|x| x.as_str())
+        .unwrap_or("—")
+        .to_string();
     view.uptime_s = num(g(st, &["uptime_s"]));
-    view.loaded = g(st, &["loaded"]).and_then(|x| x.as_bool()).unwrap_or(false);
+    view.loaded = g(st, &["loaded"])
+        .and_then(|x| x.as_bool())
+        .unwrap_or(false);
     view.slots_total = num(g(m, &["live", "slots", "total"]));
     view.slots_active = num(g(m, &["live", "slots", "active"]));
-    let reqs = m.get("requests").and_then(|a| a.as_array()).cloned().unwrap_or_default();
+    let reqs = m
+        .get("requests")
+        .and_then(|a| a.as_array())
+        .cloned()
+        .unwrap_or_default();
     view.req_count = reqs.len() as f64;
+    let live = m.get("live");
+    let live_state = live
+        .and_then(|l| l.get("state"))
+        .and_then(|x| x.as_str())
+        .unwrap_or("");
+    let generating = live_state == "generating";
+    let reading = live_state == "reading";
+    // decode: prefer the live slot's tok_s while generating, else the first
+    // request that actually carries a numeric decode (mirrors the product).
+    let live_tok = live.and_then(|l| l.get("tok_s")).and_then(|x| x.as_f64());
+    let req_dec = reqs
+        .iter()
+        .filter_map(|r| r.get("decode_tok_s"))
+        .filter_map(|x| x.as_f64())
+        .next();
+    view.decode = if generating {
+        live_tok.unwrap_or_else(|| req_dec.unwrap_or(0.0))
+    } else {
+        req_dec.unwrap_or(0.0)
+    };
+    // qualifier mirrors the product: live rate while generating, else last.
+    view.dec_qual = if generating {
+        if view.slots_total > 1.0 {
+            "all slots · last 2 s".to_string()
+        } else {
+            "last 2 s".to_string()
+        }
+    } else {
+        "last request".to_string()
+    };
     if let Some(r0) = reqs.first() {
-        view.decode = num(r0.get("decode_tok_s"));
         view.over_pcie = num(r0.get("pcie_share"));
     }
     view.decode_h = hist(m, &["history", "tok_s"]);
     view.prefill_h = hist(m, &["history", "prefill_tok_s_mean"]);
-    view.prefill = view
-        .prefill_h
-        .last()
-        .copied()
-        .or_else(|| g(m, &["best", "prefill", "tok_s"]).and_then(|x| x.as_f64()))
-        .unwrap_or(0.0);
+    // prefill: prefer the live prefill while reading, else the last non-zero
+    // history sample, else the best — a trailing 0 must not blank it out.
+    let live_pre = live
+        .and_then(|l| l.get("prefill_tok_s_mean"))
+        .and_then(|x| x.as_f64());
+    let last_pre = view.prefill_h.iter().rev().find(|v| **v > 0.0).copied();
+    let best_pre = g(m, &["best", "prefill", "tok_s"]).and_then(|x| x.as_f64());
+    view.prefill = if reading && live_pre.unwrap_or(0.0) > 0.0 {
+        live_pre.unwrap_or(0.0)
+    } else {
+        last_pre.or(best_pre).unwrap_or(0.0)
+    };
+    // blank while the live read is feeding the number, else "last read".
+    view.pre_qual = if reading && live_pre.unwrap_or(0.0) > 0.0 {
+        String::new()
+    } else {
+        "last read".to_string()
+    };
     view.experts_pct = num(reqs.first().and_then(|r| r.get("hit_rate"))) * 100.0;
 
     let hw = m.get("hardware");
@@ -203,7 +260,11 @@ fn parse(view: &mut View, st: &Value, m: &Value) {
             num(g(hw, &["ram_parts", "other"])),
             num(g(hw, &["ram_parts", "page_cache"])),
         ];
-        let gpus = hw.get("gpus").and_then(|a| a.as_array()).cloned().unwrap_or_default();
+        let gpus = hw
+            .get("gpus")
+            .and_then(|a| a.as_array())
+            .cloned()
+            .unwrap_or_default();
         if let Some(g0) = gpus.first() {
             let idx = num(g0.get("index")) as u64;
             let name = statics
@@ -243,7 +304,11 @@ fn parse(view: &mut View, st: &Value, m: &Value) {
                 rx: num(g0.get("pcie_rx_mb")),
                 tx: num(g0.get("pcie_tx_mb")),
                 expert_slots: num(g0.get("expert_slots")),
-                throttle: g0.get("throttle").and_then(|x| x.as_str()).unwrap_or("").to_string(),
+                throttle: g0
+                    .get("throttle")
+                    .and_then(|x| x.as_str())
+                    .unwrap_or("")
+                    .to_string(),
             });
             view.experts_vram = view.gpu.as_ref().map(|x| x.expert_slots).unwrap_or(0.0);
         }
@@ -260,8 +325,16 @@ fn parse(view: &mut View, st: &Value, m: &Value) {
             .next()
             .unwrap_or("—")
             .to_string();
-        view.driver = s.get("driver").and_then(|x| x.as_str()).unwrap_or("—").to_string();
-        view.cuda = s.get("cuda").and_then(|x| x.as_str()).unwrap_or("—").to_string();
+        view.driver = s
+            .get("driver")
+            .and_then(|x| x.as_str())
+            .unwrap_or("—")
+            .to_string();
+        view.cuda = s
+            .get("cuda")
+            .and_then(|x| x.as_str())
+            .unwrap_or("—")
+            .to_string();
     }
     view.experts_total = num(m.get("experts_map").and_then(|e| e.get("total")));
 }
@@ -302,11 +375,27 @@ impl eframe::App for App {
             if std::env::var("BASALT_SPIKE_DEBUG").is_ok() {
                 eprintln!(
                     "dbg: tier={} recent={} routed={} tok_s={} hist_gpus={}",
-                    m.get("experts_map").and_then(|e| e.get("tier")).and_then(|a| a.as_array()).map(|a| a.len()).unwrap_or(0),
-                    m.get("experts_map").and_then(|e| e.get("recent")).and_then(|a| a.as_array()).map(|a| a.len()).unwrap_or(0),
-                    m.get("experts_map").and_then(|e| e.get("routed")).and_then(|a| a.as_array()).map(|a| a.len()).unwrap_or(0),
+                    m.get("experts_map")
+                        .and_then(|e| e.get("tier"))
+                        .and_then(|a| a.as_array())
+                        .map(|a| a.len())
+                        .unwrap_or(0),
+                    m.get("experts_map")
+                        .and_then(|e| e.get("recent"))
+                        .and_then(|a| a.as_array())
+                        .map(|a| a.len())
+                        .unwrap_or(0),
+                    m.get("experts_map")
+                        .and_then(|e| e.get("routed"))
+                        .and_then(|a| a.as_array())
+                        .map(|a| a.len())
+                        .unwrap_or(0),
                     hist(&m, &["history", "tok_s"]).len(),
-                    m.get("history").and_then(|h| h.get("gpus")).and_then(|a| a.as_array()).map(|a| a.len()).unwrap_or(0),
+                    m.get("history")
+                        .and_then(|h| h.get("gpus"))
+                        .and_then(|a| a.as_array())
+                        .map(|a| a.len())
+                        .unwrap_or(0),
                 );
             }
             if let Some(em) = m.get("experts_map") {
@@ -351,7 +440,11 @@ impl eframe::App for App {
                 let pills: [(&str, String, bool); 5] = [
                     ("Requests", format!("{}", self.view.req_count as u32), false),
                     ("Stats", String::new(), false),
-                    ("Slots", format!("{} slot", self.view.slots_total as u32), false),
+                    (
+                        "Slots",
+                        format!("{} slot", self.view.slots_total as u32),
+                        false,
+                    ),
                     (
                         "Hardware",
                         format!("{} GPU", self.view.gpu.as_ref().map(|_| 1).unwrap_or(0)),
@@ -384,220 +477,347 @@ impl eframe::App for App {
         });
 
         egui::CentralPanel::default().show(ctx, |ui| {
-            let v = &self.view;
-            // --- top strip ---
-            ui.horizontal(|ui| {
-                ui.label(RichText::new("basalt ").color(C(palette::FG3)));
-                ui.label(RichText::new(&v.model).strong().color(C(palette::FG)));
-                ui.colored_label(
-                    C(palette::FG3),
-                    format!(
-                        "· engine {} · up {} · ",
-                        v.version,
-                        up_hm(v.uptime_s)
-                    ),
-                );
-                ui.colored_label(
-                    C(if v.loaded { palette::OK } else { palette::WARN }),
-                    if v.loaded { "loaded" } else { "loading" },
-                );
-                ui.colored_label(
-                    C(palette::FG3),
-                    format!(" · slots {}/{}", v.slots_active as u32, v.slots_total as u32),
-                );
-            });
-
-            // --- hero row: three columns.  horizontal() let the first two
-            // eat the width and clipped the third off-screen; columns()
-            // keeps them side by side like the product. ---
-            ui.columns(3, |cols| {
-                cols[0].vertical(|ui| {
-                    hero_col(ui, "DECODE", "last request", &format!("{:.1}", v.decode), "tok/s");
-                    ui.colored_label(C(palette::FG3), format!("{} slot · {}", v.slots_total as u32, if v.slots_active < 1.0 { "idle" } else { "active" }));
-                    spark(ui, tail60(&v.decode_h), C(palette::FG2), 18.0);
-                });
-                cols[1].vertical(|ui| {
-                    hero_col(ui, "PREFILL", "last read", &commas(v.prefill), "tok/s");
-                    ui.colored_label(C(palette::FG3), "last prompt · cached");
-                    spark(ui, tail60(&v.prefill_h), C(palette::FG2), 18.0);
-                });
-                cols[2].vertical(|ui| {
-                    hero_col(ui, "EXPERTS", "last request", &format!("{:.1}", v.experts_pct), "%");
-                    ui.horizontal(|ui| {
-                        ui.colored_label(C(palette::FG3), "Over PCIe");
-                        ui.colored_label(C(palette::FG2), format!("{:.1}%", v.over_pcie * 100.0));
-                        ui.colored_label(C(palette::FG3), "CPU");
-                        ui.colored_label(C(palette::FG2), format!("{:.1}%", v.cpu_pct));
-                    });
-                    let mw = ui.available_width();
-                    let (rect, _) = ui.allocate_exact_size(Vec2::new(mw, mw * 0.9), egui::Sense::hover());
-                    let mut field_guard = &mut self.field;
-                    map::draw(
-                        &mut self.raster,
-                        ctx,
-                        &ui.painter(),
-                        rect,
-                        &self.tier,
-                        &self.recent,
-                        field_guard,
-                    );
-                    let per_cell = if self.tier.is_empty() {
-                        0
-                    } else {
-                        (v.experts_total / self.tier.len() as f64).round() as u32
-                    };
+            // Scroll, don't overflow: at short window heights the central
+            // content must never paint over the footer band.
+            egui::ScrollArea::vertical().show(ui, |ui| {
+                let v = &self.view;
+                // --- top strip ---
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("basalt ").color(C(palette::FG3)));
+                    ui.label(RichText::new(&v.model).strong().color(C(palette::FG)));
                     ui.colored_label(
                         C(palette::FG3),
-                        format!("{} experts a cell · Glow: busier than usual", per_cell),
+                        format!("· engine {} · up {} · ", v.version, up_hm(v.uptime_s)),
+                    );
+                    ui.colored_label(
+                        C(if v.loaded { palette::OK } else { palette::WARN }),
+                        if v.loaded { "loaded" } else { "loading" },
+                    );
+                    ui.colored_label(
+                        C(palette::FG3),
+                        format!(
+                            " · slots {}/{}",
+                            v.slots_active as u32, v.slots_total as u32
+                        ),
                     );
                 });
-            });
-            ui.add_space(14.0);
 
-            // --- hardware body: gpu left, system column right ---
-            ui.horizontal(|ui| {
-                let left_w = (ui.available_width() - 340.0 - 56.0).max(200.0);
-                ui.vertical(|ui| {
-                    ui.set_max_width(left_w);
-                    if let Some(g) = &v.gpu {
-                        ui.horizontal(|ui| {
-                            ui.label(RichText::new(format!("GPU {} · {}", g.idx, g.name)).strong().color(C(palette::FG)));
-                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                ui.colored_label(C(palette::FG3), format!("{} °C · {}", g.temp as u32, g.pcie));
-                            });
-                        });
-                        ui.add_space(8.0);
+                // --- hero row: three columns.  The map column is tallest and
+                // sets the row height, like the product's flexing chart row.
+                // Allocate the row rect first: nested columns() then clip each
+                // column to the row, so the decode/prefill sparks can fill the
+                // leftover height instead of sitting at a fixed 18 px. ---
+                let hsp = ui.spacing().item_spacing.x;
+                let col_w = (ui.available_width() - 2.0 * hsp) / 3.0;
+                let map_h = col_w * 0.9;
+                let row_h = map_h + 110.0; // map column's chrome above/below map
+                ui.allocate_ui_at_rect(
+                    egui::Rect::from_min_size(
+                        ui.cursor().min,
+                        Vec2::new(ui.available_width(), row_h),
+                    ),
+                    |ui| {
                         ui.columns(3, |cols| {
                             cols[0].vertical(|ui| {
-                                metric_row(ui, "Load", &mm_avg(&g.util_h, g.util, "%"), &format!("{:.0}%", g.util), spark_vals(&g.util_h), C(palette::ACCENT));
+                                hero_col(
+                                    ui,
+                                    "DECODE",
+                                    &v.dec_qual,
+                                    &format!("{:.1}", v.decode),
+                                    "tok/s",
+                                );
+                                ui.colored_label(
+                                    C(palette::FG3),
+                                    slot_sub(v.slots_total, v.slots_active),
+                                );
+                                let h = ui.available_height().max(18.0);
+                                spark(ui, tail60(&v.decode_h), C(palette::FG2), h);
                             });
                             cols[1].vertical(|ui| {
-                                metric_row(ui, "Power", &format!("Avg {:.0} W", avg(&g.power_h)), &format!("{:.0} / {:.0} W", g.power, g.power_limit), spark_vals(&g.power_h), C(palette::FG2));
+                                hero_col(ui, "PREFILL", &v.pre_qual, &commas(v.prefill), "tok/s");
+                                ui.colored_label(C(palette::FG3), "last prompt · cached");
+                                let h = ui.available_height().max(18.0);
+                                spark(ui, tail60(&v.prefill_h), C(palette::FG2), h);
                             });
                             cols[2].vertical(|ui| {
-                                metric_row(ui, "Temp", &format!("Min {:.0} · Max {:.0}", minv(&g.temp_h), maxv(&g.temp_h)), &format!("{:.0} °C", g.temp), spark_vals(&g.temp_h), C(palette::FG2));
-                            });
-                        });
-                        ui.add_space(6.0);
-                        // vram bar
-                        ui.horizontal(|ui| {
-                            ui.colored_label(C(palette::FG3), "VRAM");
-                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                ui.colored_label(C(palette::FG2), format!("{}/{} GiB", gib(g.mem_used), gib(g.mem_total)));
-                            });
-                        });
-                        let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 8.0), egui::Sense::hover());
-                        let total = g.mem_total.max(1.0);
-                        let mut x = rect.min.x;
-                        for (i, col) in [palette::FG2, "#6E9CC9", palette::RAISED, palette::BASALT_800].iter().enumerate() {
-                            let frac = match i {
-                                0 => g.vram_parts[0] / total,
-                                1 => g.vram_parts[1] / total,
-                                2 => g.vram_parts[2] / total,
-                                _ => (total - g.mem_used) / total,
-                            };
-                            let w = (rect.width() * frac as f32).max(0.0);
-                            ui.painter().add(egui::epaint::RectShape::new(
-                                egui::Rect::from_min_size(egui::pos2(x, rect.min.y), Vec2::new(w, 8.0)),
-                                egui::Rounding::ZERO,
-                                C(col),
-                                Stroke::NONE,
-                            ));
-                            x += w;
-                        }
-                        ui.horizontal(|ui| {
-                            for (lab, val) in [
-                                ("Experts", g.vram_parts[0]),
-                                ("KV", g.vram_parts[1]),
-                                ("Other", g.vram_parts[2]),
-                                ("Free", total - g.mem_used),
-                            ] {
-                                ui.vertical(|ui| {
-                                    ui.colored_label(C(palette::FG3), lab);
-                                    ui.colored_label(C(palette::FG2), format!("{:.1}", val));
+                                hero_col(
+                                    ui,
+                                    "EXPERTS",
+                                    "last request",
+                                    &format!("{:.1}", v.experts_pct),
+                                    "%",
+                                );
+                                ui.horizontal(|ui| {
+                                    ui.colored_label(C(palette::FG3), "Over PCIe");
+                                    ui.colored_label(
+                                        C(palette::FG2),
+                                        format!("{:.1}%", v.over_pcie * 100.0),
+                                    );
+                                    ui.colored_label(C(palette::FG3), "CPU");
+                                    ui.colored_label(C(palette::FG2), format!("{:.1}%", v.cpu_pct));
                                 });
-                                ui.add_space(40.0);
+                                let mw = ui.available_width();
+                                let (rect, _) = ui.allocate_exact_size(
+                                    Vec2::new(mw, mw * 0.9),
+                                    egui::Sense::hover(),
+                                );
+                                let mut field_guard = &mut self.field;
+                                map::draw(
+                                    &mut self.raster,
+                                    ctx,
+                                    &ui.painter(),
+                                    rect,
+                                    &self.tier,
+                                    &self.recent,
+                                    field_guard,
+                                );
+                                let per_cell = if self.tier.is_empty() {
+                                    0
+                                } else {
+                                    (v.experts_total / self.tier.len() as f64).round() as u32
+                                };
+                                ui.colored_label(
+                                    C(palette::FG3),
+                                    format!(
+                                        "{} experts a cell · Glow: busier than usual",
+                                        per_cell
+                                    ),
+                                );
+                            });
+                        });
+                    },
+                );
+                ui.add_space(14.0);
+
+                // --- hardware body: gpu left, system column right ---
+                ui.horizontal(|ui| {
+                    let left_w = (ui.available_width() - 340.0 - 56.0).max(200.0);
+                    ui.vertical(|ui| {
+                        ui.set_max_width(left_w);
+                        if let Some(g) = &v.gpu {
+                            ui.horizontal(|ui| {
+                                ui.label(
+                                    RichText::new(format!("GPU {} · {}", g.idx, g.name))
+                                        .strong()
+                                        .color(C(palette::FG)),
+                                );
+                                ui.with_layout(
+                                    egui::Layout::right_to_left(egui::Align::Center),
+                                    |ui| {
+                                        ui.colored_label(
+                                            C(palette::FG3),
+                                            format!("{} °C · {}", g.temp as u32, g.pcie),
+                                        );
+                                    },
+                                );
+                            });
+                            ui.add_space(8.0);
+                            ui.columns(3, |cols| {
+                                cols[0].vertical(|ui| {
+                                    metric_row(
+                                        ui,
+                                        "Load",
+                                        &mm_avg(&g.util_h, g.util, "%"),
+                                        &format!("{:.0}%", g.util),
+                                        spark_vals(&g.util_h),
+                                        C(palette::ACCENT),
+                                    );
+                                });
+                                cols[1].vertical(|ui| {
+                                    metric_row(
+                                        ui,
+                                        "Power",
+                                        &format!("Avg {:.0} W", avg(&g.power_h)),
+                                        &format!("{:.0} / {:.0} W", g.power, g.power_limit),
+                                        spark_vals(&g.power_h),
+                                        C(palette::FG2),
+                                    );
+                                });
+                                cols[2].vertical(|ui| {
+                                    metric_row(
+                                        ui,
+                                        "Temp",
+                                        &format!(
+                                            "Min {:.0} · Max {:.0}",
+                                            minv(&g.temp_h),
+                                            maxv(&g.temp_h)
+                                        ),
+                                        &format!("{:.0} °C", g.temp),
+                                        spark_vals(&g.temp_h),
+                                        C(palette::FG2),
+                                    );
+                                });
+                            });
+                            ui.add_space(6.0);
+                            // vram bar
+                            ui.horizontal(|ui| {
+                                ui.colored_label(C(palette::FG3), "VRAM");
+                                ui.with_layout(
+                                    egui::Layout::right_to_left(egui::Align::Center),
+                                    |ui| {
+                                        ui.colored_label(
+                                            C(palette::FG2),
+                                            format!("{}/{} GiB", gib(g.mem_used), gib(g.mem_total)),
+                                        );
+                                    },
+                                );
+                            });
+                            let (rect, _) = ui.allocate_exact_size(
+                                Vec2::new(ui.available_width(), 8.0),
+                                egui::Sense::hover(),
+                            );
+                            let total = g.mem_total.max(1.0);
+                            let mut x = rect.min.x;
+                            for (i, col) in [
+                                palette::FG2,
+                                "#6E9CC9",
+                                palette::RAISED,
+                                palette::BASALT_800,
+                            ]
+                            .iter()
+                            .enumerate()
+                            {
+                                let frac = match i {
+                                    0 => g.vram_parts[0] / total,
+                                    1 => g.vram_parts[1] / total,
+                                    2 => g.vram_parts[2] / total,
+                                    _ => (total - g.mem_used) / total,
+                                };
+                                let w = (rect.width() * frac as f32).max(0.0);
+                                ui.painter().add(egui::epaint::RectShape::new(
+                                    egui::Rect::from_min_size(
+                                        egui::pos2(x, rect.min.y),
+                                        Vec2::new(w, 8.0),
+                                    ),
+                                    egui::Rounding::ZERO,
+                                    C(col),
+                                    Stroke::NONE,
+                                ));
+                                x += w;
                             }
+                            ui.horizontal(|ui| {
+                                for (lab, val) in [
+                                    ("Experts", g.vram_parts[0]),
+                                    ("KV", g.vram_parts[1]),
+                                    ("Other", g.vram_parts[2]),
+                                    ("Free", total - g.mem_used),
+                                ] {
+                                    ui.vertical(|ui| {
+                                        ui.colored_label(C(palette::FG3), lab);
+                                        ui.colored_label(C(palette::FG2), format!("{:.1}", val));
+                                    });
+                                    ui.add_space(40.0);
+                                }
+                            });
+                            ui.add_space(6.0);
+                            ui.horizontal(|ui| {
+                                foot(ui, "SM clock", &format!("{:.0} MHz", g.sm_clock));
+                                ui.add_space(28.0);
+                                foot(ui, "Memory clock", &format!("{:.0} MHz", g.mem_clock));
+                                ui.add_space(28.0);
+                                foot(ui, "PCIe link", &g.pcie);
+                                ui.add_space(28.0);
+                                foot(ui, "Traffic in", &format!("{:.0} MB/s", g.rx));
+                                ui.add_space(28.0);
+                                foot(ui, "Traffic out", &format!("{:.0} MB/s", g.tx));
+                            });
+                            ui.horizontal(|ui| {
+                                foot(ui, "Experts held", &format!("{:.0}", g.expert_slots));
+                                ui.add_space(28.0);
+                                foot(
+                                    ui,
+                                    "Throttling",
+                                    if g.throttle.is_empty() {
+                                        "None"
+                                    } else {
+                                        &g.throttle
+                                    },
+                                );
+                            });
+                        } else {
+                            ui.colored_label(C(palette::FG3), "No GPU readings.");
+                        }
+                    });
+                    ui.add_space(56.0);
+                    // --- system column ---
+                    ui.vertical(|ui| {
+                        ui.set_width(340.0);
+                        ui.horizontal(|ui| {
+                            ui.colored_label(C(palette::FG2), &v.cpu_name);
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    ui.colored_label(C(palette::FG3), format!("{:.0}%", v.cpu_pct));
+                                },
+                            );
                         });
                         ui.add_space(6.0);
                         ui.horizontal(|ui| {
-                            foot(ui, "SM clock", &format!("{:.0} MHz", g.sm_clock));
-                            ui.add_space(28.0);
-                            foot(ui, "Memory clock", &format!("{:.0} MHz", g.mem_clock));
-                            ui.add_space(28.0);
-                            foot(ui, "PCIe link", &g.pcie);
-                            ui.add_space(28.0);
-                            foot(ui, "Traffic in", &format!("{:.0} MB/s", g.rx));
-                            ui.add_space(28.0);
-                            foot(ui, "Traffic out", &format!("{:.0} MB/s", g.tx));
+                            ui.colored_label(C(palette::FG3), "RAM");
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    ui.colored_label(
+                                        C(palette::FG2),
+                                        format!("{}/{} GiB", gib(v.ram_used), gib(v.ram_total)),
+                                    );
+                                },
+                            );
+                        });
+                        let (rect, _) =
+                            ui.allocate_exact_size(Vec2::new(340.0, 8.0), egui::Sense::hover());
+                        ui.painter().add(egui::epaint::RectShape::new(
+                            rect,
+                            egui::Rounding::ZERO,
+                            C(palette::BASALT_800),
+                            Stroke::NONE,
+                        ));
+                        let w = rect.width() * (v.ram_used / v.ram_total).min(1.0) as f32;
+                        ui.painter().add(egui::epaint::RectShape::new(
+                            egui::Rect::from_min_size(rect.min, Vec2::new(w, 8.0)),
+                            egui::Rounding::ZERO,
+                            C(palette::FG2),
+                            Stroke::NONE,
+                        ));
+                        ui.horizontal(|ui| {
+                            foot(ui, "Experts", &gib(v.ram_parts[0]));
+                            ui.add_space(30.0);
+                            foot(ui, "Other", &gib(v.ram_parts[1]));
+                            ui.add_space(30.0);
+                            foot(ui, "Available", &gib((v.ram_total - v.ram_used).max(0.0)));
+                        });
+                        ui.add_space(4.0);
+                        ui.horizontal(|ui| {
+                            ui.colored_label(C(palette::FG3), "Read");
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    ui.colored_label(
+                                        C(palette::FG2),
+                                        format!("{:.1} MB/s", v.disk_read_mb),
+                                    );
+                                },
+                            );
+                        });
+                        let hi = tail60(&v.disk_hist).iter().cloned().fold(10.0f64, f64::max);
+                        spark(ui, tail60(&v.disk_hist), C(palette::FG2), 22.0);
+                        ui.horizontal(|ui| {
+                            foot(ui, "Page cache", &format!("{:.1} GiB", gib(v.ram_parts[2])));
+                            ui.add_space(24.0);
+                            foot(ui, "Experts in VRAM", &format!("{:.0}", v.experts_vram));
                         });
                         ui.horizontal(|ui| {
-                            foot(ui, "Experts held", &format!("{:.0}", g.expert_slots));
-                            ui.add_space(28.0);
-                            foot(ui, "Throttling", if g.throttle.is_empty() { "None" } else { &g.throttle });
+                            ui.colored_label(C(palette::FG3), format!("of {:.0}", v.experts_total));
                         });
-                    } else {
-                        ui.colored_label(C(palette::FG3), "No GPU readings.");
-                    }
-                });
-                ui.add_space(56.0);
-                // --- system column ---
-                ui.vertical(|ui| {
-                    ui.set_width(340.0);
-                    ui.horizontal(|ui| {
-                        ui.colored_label(C(palette::FG2), &v.cpu_name);
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            ui.colored_label(C(palette::FG3), format!("{:.0}%", v.cpu_pct));
+                        ui.add_space(4.0);
+                        ui.horizontal(|ui| {
+                            foot(ui, "Uptime", &format!("{:.1} h", v.uptime_s / 3600.0));
+                            ui.add_space(24.0);
+                            foot(ui, "Driver", &format!("{} CUDA {}", v.driver, v.cuda));
                         });
-                    });
-                    ui.add_space(6.0);
-                    ui.horizontal(|ui| {
-                        ui.colored_label(C(palette::FG3), "RAM");
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            ui.colored_label(C(palette::FG2), format!("{}/{} GiB", gib(v.ram_used), gib(v.ram_total)));
+                        ui.horizontal(|ui| {
+                            foot(ui, "Basalt", &v.version);
                         });
-                    });
-                    let (rect, _) = ui.allocate_exact_size(Vec2::new(340.0, 8.0), egui::Sense::hover());
-                    ui.painter().add(egui::epaint::RectShape::new(rect, egui::Rounding::ZERO, C(palette::BASALT_800), Stroke::NONE));
-                    let w = rect.width() * (v.ram_used / v.ram_total).min(1.0) as f32;
-                    ui.painter().add(egui::epaint::RectShape::new(
-                        egui::Rect::from_min_size(rect.min, Vec2::new(w, 8.0)),
-                        egui::Rounding::ZERO,
-                        C(palette::FG2),
-                        Stroke::NONE,
-                    ));
-                    ui.horizontal(|ui| {
-                        foot(ui, "Experts", &gib(v.ram_parts[0]));
-                        ui.add_space(30.0);
-                        foot(ui, "Other", &gib(v.ram_parts[1]));
-                        ui.add_space(30.0);
-                        foot(ui, "Available", &gib((v.ram_total - v.ram_used).max(0.0)));
-                    });
-                    ui.add_space(4.0);
-                    ui.horizontal(|ui| {
-                        ui.colored_label(C(palette::FG3), "Read");
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            ui.colored_label(C(palette::FG2), format!("{:.1} MB/s", v.disk_read_mb));
-                        });
-                    });
-                    let hi = tail60(&v.disk_hist).iter().cloned().fold(10.0f64, f64::max);
-                    spark(ui, tail60(&v.disk_hist), C(palette::FG2), 22.0);
-                    ui.horizontal(|ui| {
-                        foot(ui, "Page cache", &format!("{:.1} GiB", gib(v.ram_parts[2])));
-                        ui.add_space(24.0);
-                        foot(ui, "Experts in VRAM", &format!("{:.0}", v.experts_vram));
-                    });
-                    ui.horizontal(|ui| {
-                        ui.colored_label(C(palette::FG3), format!("of {:.0}", v.experts_total));
-                    });
-                    ui.add_space(4.0);
-                    ui.horizontal(|ui| {
-                        foot(ui, "Uptime", &format!("{:.1} h", v.uptime_s / 3600.0));
-                        ui.add_space(24.0);
-                        foot(ui, "Driver", &format!("{} CUDA {}", v.driver, v.cuda));
-                    });
-                    ui.horizontal(|ui| {
-                        foot(ui, "Basalt", &v.version);
                     });
                 });
             });
@@ -626,13 +846,30 @@ impl eframe::App for App {
     }
 }
 
+fn slot_sub(total: f64, active: f64) -> String {
+    if total > 1.0 {
+        if active > 0.0 {
+            format!("{} slots · {} busy", total as u32, active as u32)
+        } else {
+            format!("{} slots · idle", total as u32)
+        }
+    } else {
+        format!("1 slot · {}", if active > 0.0 { "busy" } else { "idle" })
+    }
+}
+
 fn hero_col(ui: &mut egui::Ui, key: &str, qual: &str, value: &str, unit: &str) {
     ui.horizontal(|ui| {
         ui.colored_label(C(palette::FG3), key);
         ui.colored_label(C(palette::FG3), qual);
     });
     ui.horizontal(|ui| {
-        ui.label(RichText::new(value).size(42.0).family(FontFamily::Monospace).color(C(palette::FG)));
+        ui.label(
+            RichText::new(value)
+                .size(42.0)
+                .family(FontFamily::Monospace)
+                .color(C(palette::FG)),
+        );
         ui.add_space(6.0);
         ui.colored_label(C(palette::FG3), unit);
     });
@@ -709,7 +946,9 @@ fn mm_avg(h: &[f64], cur: f64, unit: &str) -> String {
 }
 
 fn arg(args: &[String], flag: &str) -> Option<String> {
-    args.iter().position(|a| a == flag).and_then(|i| args.get(i + 1).cloned())
+    args.iter()
+        .position(|a| a == flag)
+        .and_then(|i| args.get(i + 1).cloned())
 }
 
 /// The product's connection conf — {"url", "key"} under the config dir,
@@ -729,12 +968,7 @@ fn product_conf() -> (String, String) {
     let data = std::fs::read_to_string(dir.join("basalt-monitor").join("config.json"))
         .ok()
         .and_then(|s| serde_json::from_str::<Value>(&s).ok());
-    let field = |d: &Value, k: &str| {
-        d.get(k)
-            .and_then(|v| v.as_str())
-            .unwrap_or("")
-            .to_string()
-    };
+    let field = |d: &Value, k: &str| d.get(k).and_then(|v| v.as_str()).unwrap_or("").to_string();
     match &data {
         Some(d) => (field(d, "url"), field(d, "key")),
         None => (String::new(), String::new()),
