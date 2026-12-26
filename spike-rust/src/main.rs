@@ -100,6 +100,8 @@ struct View {
     pre_qual: String,
     dec_live: bool,
     pre_live: bool,
+    dec_has: bool,
+    pre_has: bool,
     dec_best: f64,
     pre_best: f64,
     experts_pct: f64,
@@ -138,6 +140,8 @@ impl View {
             pre_qual: String::new(),
             dec_live: false,
             pre_live: false,
+            dec_has: false,
+            pre_has: false,
             dec_best: 0.0,
             pre_best: 0.0,
             experts_pct: 0.0,
@@ -173,6 +177,7 @@ struct App {
     last: Option<Instant>,
     report: bool,
     first_frame: Option<Instant>,
+    tab: usize,
 }
 
 fn parse(view: &mut View, st: &Value, m: &Value) {
@@ -216,38 +221,61 @@ fn parse(view: &mut View, st: &Value, m: &Value) {
     } else {
         req_dec.unwrap_or(0.0)
     };
-    // qualifier mirrors the product: live rate while generating, else last.
+    view.dec_has = (generating && live_tok.is_some()) || req_dec.is_some();
+    // qualifier mirrors the product: live rate while generating, else the
+    // last request's, else blank when there is nothing to show.
     view.dec_qual = if generating {
         if view.slots_total > 1.0 {
             "all slots · last 2 s".to_string()
         } else {
             "last 2 s".to_string()
         }
-    } else {
+    } else if req_dec.is_some() {
         "last request".to_string()
+    } else {
+        String::new()
     };
     if let Some(r0) = reqs.first() {
         view.over_pcie = num(r0.get("pcie_share"));
     }
     view.decode_h = hist(m, &["history", "tok_s"]);
     view.prefill_h = hist(m, &["history", "prefill_tok_s_mean"]);
-    // prefill: prefer the live prefill while reading, else the last non-zero
-    // history sample, else the best — a trailing 0 must not blank it out.
+    // prefill: the live read while reading, else the read rate of the first
+    // real-read request (the product's read_rate: (prompt_tokens - reused)
+    // over prompt_ms, MIN_READ 512).  No best fallback in the figure — best
+    // only feeds the heat tint and the chart scale.
     let live_pre = live
         .and_then(|l| l.get("prefill_tok_s_mean"))
         .and_then(|x| x.as_f64());
-    let last_pre = view.prefill_h.iter().rev().find(|v| **v > 0.0).copied();
+    let rp_idx = reqs.iter().position(|r| {
+        r.get("prompt_ms").and_then(|x| x.as_f64()).unwrap_or(0.0) > 0.0 && read_of(r) >= 512.0
+    });
+    let last_pre = rp_idx.map(|i| read_rate_of(&reqs[i]));
     let best_pre = g(m, &["best", "prefill", "tok_s"]).and_then(|x| x.as_f64());
+    let fastest = reqs
+        .iter()
+        .filter(|r| {
+            r.get("prompt_ms").and_then(|x| x.as_f64()).unwrap_or(0.0) > 0.0 && read_of(r) >= 512.0
+        })
+        .map(read_rate_of)
+        .fold(f64::NEG_INFINITY, f64::max);
     view.prefill = if reading && live_pre.unwrap_or(0.0) > 0.0 {
         live_pre.unwrap_or(0.0)
     } else {
-        last_pre.or(best_pre).unwrap_or(0.0)
+        last_pre.unwrap_or(0.0)
     };
-    // blank while the live read is feeding the number, else "last read".
+    view.pre_has = (reading && live_pre.unwrap_or(0.0) > 0.0) || last_pre.is_some();
+    // blank while the live read feeds the figure; else per the product
     view.pre_qual = if reading && live_pre.unwrap_or(0.0) > 0.0 {
         String::new()
+    } else if last_pre.is_some() {
+        if rp_idx == Some(0) {
+            "last request".to_string()
+        } else {
+            "last read".to_string()
+        }
     } else {
-        "last read".to_string()
+        String::new()
     };
     // live flags + best figures drive the heat tint and the chart axes
     view.dec_live = generating;
@@ -255,7 +283,9 @@ fn parse(view: &mut View, st: &Value, m: &Value) {
     view.dec_best = g(m, &["best", "decode", "tok_s"])
         .and_then(|x| x.as_f64())
         .unwrap_or(0.0);
-    view.pre_best = best_pre.unwrap_or(0.0);
+    view.pre_best = best_pre
+        .or((fastest > f64::NEG_INFINITY).then_some(fastest))
+        .unwrap_or(0.0);
     view.experts_pct = num(reqs.first().and_then(|r| r.get("hit_rate"))) * 100.0;
 
     let hw = m.get("hardware");
@@ -452,28 +482,22 @@ impl eframe::App for App {
             ui.colored_label(C(palette::FG3), "q quit · g grid on · r requests 10");
             ui.add_space(4.0);
             ui.horizontal(|ui| {
-                let pills: [(&str, String, bool); 5] = [
-                    ("Requests", format!("{}", self.view.req_count as u32), false),
-                    ("Stats", String::new(), false),
-                    (
-                        "Slots",
-                        format!("{} slot", self.view.slots_total as u32),
-                        false,
-                    ),
-                    (
-                        "Hardware",
-                        format!("{} GPU", self.view.gpu.as_ref().map(|_| 1).unwrap_or(0)),
-                        true,
-                    ),
-                    ("Server", String::new(), false),
+                let counts: [String; 5] = [
+                    format!("{}", self.view.req_count as u32),
+                    String::new(),
+                    format!("{} slot", self.view.slots_total as u32),
+                    format!("{} GPU", self.view.gpu.as_ref().map(|_| 1).unwrap_or(0)),
+                    String::new(),
                 ];
-                for (label, count, active) in pills {
+                for (idx, count) in counts.into_iter().enumerate() {
+                    let label = PILL_NAMES[idx];
+                    let active = idx == self.tab;
                     let stroke = if active {
                         Stroke::new(1.5, C(palette::ACCENT))
                     } else {
                         Stroke::new(1.0, C(palette::LINE))
                     };
-                    egui::Frame::default()
+                    let inner = egui::Frame::default()
                         .stroke(stroke)
                         .rounding(8.0)
                         .inner_margin(egui::Margin::symmetric(14.0, 6.0))
@@ -485,6 +509,16 @@ impl eframe::App for App {
                                 }
                             });
                         });
+                    let clicked = ui
+                        .interact(
+                            inner.response.rect,
+                            egui::Id::new(("pill", label)),
+                            egui::Sense::click(),
+                        )
+                        .clicked;
+                    if clicked {
+                        self.tab = idx;
+                    }
                     ui.add_space(10.0);
                 }
             });
@@ -495,6 +529,21 @@ impl eframe::App for App {
             // Scroll, don't overflow: at short window heights the central
             // content must never paint over the footer band.
             egui::ScrollArea::vertical().show(ui, |ui| {
+                if self.tab != 3 {
+                    // the spike builds the Hardware view only; the other
+                    // pills switch to a transparent placeholder, not fake
+                    // data.
+                    ui.add_space(40.0);
+                    ui.horizontal(|ui| {
+                        ui.colored_label(C(palette::FG2), PILL_NAMES[self.tab]);
+                        ui.colored_label(C(palette::FG3), " view");
+                    });
+                    ui.colored_label(
+                        C(palette::FG3),
+                        "not in spike scope — the spike probes the Hardware view",
+                    );
+                    return;
+                }
                 let v = &self.view;
                 // --- top strip ---
                 ui.horizontal(|ui| {
@@ -534,11 +583,16 @@ impl eframe::App for App {
                     |ui| {
                         ui.columns(3, |cols| {
                             cols[0].vertical(|ui| {
+                                let dec_txt = if v.dec_has {
+                                    format!("{:.1}", v.decode)
+                                } else {
+                                    "-".to_string()
+                                };
                                 hero_col(
                                     ui,
                                     "DECODE",
                                     &v.dec_qual,
-                                    &format!("{:.1}", v.decode),
+                                    &dec_txt,
                                     "tok/s",
                                     heat_col(v.decode, v.dec_best, v.dec_live),
                                 );
@@ -563,11 +617,16 @@ impl eframe::App for App {
                                 );
                             });
                             cols[1].vertical(|ui| {
+                                let pre_txt = if v.pre_has {
+                                    commas(v.prefill)
+                                } else {
+                                    "-".to_string()
+                                };
                                 hero_col(
                                     ui,
                                     "PREFILL",
                                     &v.pre_qual,
-                                    &commas(v.prefill),
+                                    &pre_txt,
                                     "tok/s",
                                     heat_col(v.prefill, v.pre_best, v.pre_live),
                                 );
@@ -889,10 +948,17 @@ impl eframe::App for App {
                         ui.horizontal(|ui| {
                             foot(ui, "Page cache", &format!("{:.1} GiB", gib(v.ram_parts[2])));
                             ui.add_space(24.0);
-                            foot(ui, "Experts in VRAM", &format!("{:.0}", v.experts_vram));
-                        });
-                        ui.horizontal(|ui| {
-                            ui.colored_label(C(palette::FG3), format!("of {:.0}", v.experts_total));
+                            // product renders the held figure and its
+                            // "of N" suffix on the same row
+                            foot(
+                                ui,
+                                "Experts in VRAM",
+                                &format!(
+                                    "{} of {}",
+                                    commas(v.experts_vram),
+                                    commas(v.experts_total)
+                                ),
+                            );
                         });
                         ui.add_space(4.0);
                         ui.horizontal(|ui| {
@@ -928,6 +994,26 @@ impl eframe::App for App {
         if busy || self.seq_seen != 0 {
             ctx.request_repaint_after(Duration::from_millis(22));
         }
+    }
+}
+
+const PILL_NAMES: [&str; 5] = ["Requests", "Stats", "Slots", "Hardware", "Server"];
+
+/// The uncached part of a request's prompt (formatters.read_of).
+fn read_of(r: &Value) -> f64 {
+    r.get("prompt_tokens")
+        .and_then(|x| x.as_f64())
+        .unwrap_or(0.0)
+        - r.get("reused").and_then(|x| x.as_f64()).unwrap_or(0.0)
+}
+
+/// Tokens per second the request read its prompt at (formatters.read_rate).
+fn read_rate_of(r: &Value) -> f64 {
+    let ms = r.get("prompt_ms").and_then(|x| x.as_f64()).unwrap_or(0.0);
+    if ms <= 0.0 {
+        0.0
+    } else {
+        read_of(r) / (ms / 1000.0)
     }
 }
 
@@ -1196,6 +1282,7 @@ fn main() {
         last: None,
         report,
         first_frame: None,
+        tab: 3, // Hardware: the spike's one real view
     };
     eframe::run_native(
         "basalt-monitor-spike",
