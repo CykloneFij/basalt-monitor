@@ -300,10 +300,12 @@ fn parse(view: &mut View, st: &Value, m: &Value) {
             .and_then(|a| a.as_array())
             .map(|arr| arr.iter().filter_map(|x| x.as_f64()).collect())
             .unwrap_or_default();
+        // the engine reports bytes; ram_used/ram_total/vram_parts are
+        // already brought to GiB at parse, the parts follow suit
         view.ram_parts = [
-            num(g(hw, &["ram_parts", "experts"])),
-            num(g(hw, &["ram_parts", "other"])),
-            num(g(hw, &["ram_parts", "page_cache"])),
+            num(g(hw, &["ram_parts", "experts"])) / (1 << 30) as f64,
+            num(g(hw, &["ram_parts", "other"])) / (1 << 30) as f64,
+            num(g(hw, &["ram_parts", "page_cache"])) / (1 << 30) as f64,
         ];
         let gpus = hw
             .get("gpus")
@@ -492,32 +494,65 @@ impl eframe::App for App {
                 for (idx, count) in counts.into_iter().enumerate() {
                     let label = PILL_NAMES[idx];
                     let active = idx == self.tab;
-                    let stroke = if active {
-                        Stroke::new(1.5, C(palette::ACCENT))
+                    let body = ui.style().text_styles[&egui::TextStyle::Body].clone();
+                    let (nw, cw) = ui.fonts(|f| {
+                        let nw = f
+                            .layout_no_wrap(label.to_string(), body.clone(), egui::Color32::WHITE)
+                            .rect
+                            .width();
+                        let cw = if count.is_empty() {
+                            0.0
+                        } else {
+                            f.layout_no_wrap(count.clone(), body.clone(), egui::Color32::WHITE)
+                                .rect
+                                .width()
+                        };
+                        (nw, cw)
+                    });
+                    let w = 28.0 + nw + if count.is_empty() { 0.0 } else { 6.0 + cw };
+                    let h = ui.text_style_height(&egui::TextStyle::Body) + 12.0;
+                    let (rect, _) = ui.allocate_exact_size(egui::vec2(w, h), egui::Sense::hover());
+                    // self-painted pill on a rect of our own: the frame
+                    // response's rect never took the click, and egui's label
+                    // hover sets the text cursor — so no label widgets here
+                    let resp =
+                        ui.interact(rect, egui::Id::new(("pill", idx)), egui::Sense::click());
+                    let hovered = resp.hovered();
+                    let (sw, s_col) = if active {
+                        (1.5, C(palette::ACCENT))
+                    } else if hovered {
+                        (1.0, C(palette::FG2))
                     } else {
-                        Stroke::new(1.0, C(palette::LINE))
+                        (1.0, C(palette::LINE))
                     };
-                    let inner = egui::Frame::default()
-                        .stroke(stroke)
-                        .rounding(8.0)
-                        .inner_margin(egui::Margin::symmetric(14.0, 6.0))
-                        .show(ui, |ui| {
-                            ui.horizontal(|ui| {
-                                ui.colored_label(C(palette::FG2), label);
-                                if !count.is_empty() {
-                                    ui.colored_label(C(palette::FG3), count);
-                                }
-                            });
-                        });
-                    let clicked = ui
-                        .interact(
-                            inner.response.rect,
-                            egui::Id::new(("pill", label)),
-                            egui::Sense::click(),
-                        )
-                        .clicked;
-                    if clicked {
+                    ui.painter().add(egui::epaint::RectShape::new(
+                        rect,
+                        egui::Rounding::same(8.0),
+                        egui::Color32::TRANSPARENT,
+                        Stroke::new(sw, s_col),
+                    ));
+                    let cy = rect.center().y;
+                    ui.painter().text(
+                        egui::pos2(rect.min.x + 14.0, cy),
+                        egui::Align2::LEFT_CENTER,
+                        label,
+                        body.clone(),
+                        C(palette::FG2),
+                    );
+                    if !count.is_empty() {
+                        ui.painter().text(
+                            egui::pos2(rect.min.x + 20.0 + nw, cy),
+                            egui::Align2::LEFT_CENTER,
+                            count,
+                            body,
+                            C(palette::FG3),
+                        );
+                    }
+                    if resp.clicked {
                         self.tab = idx;
+                    }
+                    if hovered {
+                        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
                     }
                     ui.add_space(10.0);
                 }
@@ -870,7 +905,9 @@ impl eframe::App for App {
                             ui.colored_label(C(palette::FG3), "No GPU readings.");
                         }
                     });
-                    ui.add_space(56.0);
+                    // product HardwarePage spacing is 56; egui adds its
+                    // 8 px item spacing on both sides of the gap
+                    ui.add_space(40.0);
                     // --- system column ---
                     ui.vertical(|ui| {
                         ui.set_width(340.0);
@@ -1039,12 +1076,13 @@ fn seg_labels(ui: &mut egui::Ui, bar: egui::Rect, parts: &[(&str, f64)], total: 
             body.clone(),
             C(palette::FG3),
         );
+        // the product draws segment values in FG, names in FG3
         ui.painter().text(
             egui::pos2(x, row.min.y + 16.0),
             egui::Align2::LEFT_TOP,
             format!("{:.1}", val),
             body,
-            C(palette::FG2),
+            C(palette::FG),
         );
     }
 }
