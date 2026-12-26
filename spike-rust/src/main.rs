@@ -610,10 +610,11 @@ impl eframe::App for App {
                 // leftover height instead of sitting at a fixed 18 px. ---
                 let hsp = ui.spacing().item_spacing.x;
                 let col_w = (ui.available_width() - 2.0 * hsp) / 3.0;
-                // the product's map column measures ~20% narrower than an
-                // even third, and its map height is pinned at 300
-                // (status.py set_size_request(-1, 300))
-                let map_w = col_w * 0.83;
+                // the map column lines up with the system column (340 wide,
+                // hard right) below, so the decode/prefill columns never
+                // cross into its band; map height pinned at 300 like
+                // status.py set_size_request(-1, 300)
+                let map_w = 340.0;
                 let side_w = (ui.available_width() - 2.0 * hsp - map_w) / 2.0;
                 let map_h = 300.0;
                 let row_h = map_h + 110.0; // map column's chrome above/below map
@@ -626,6 +627,11 @@ impl eframe::App for App {
                         ui.horizontal(|ui| {
                             ui.vertical(|ui| {
                                 ui.set_width(side_w);
+                                // a vertical inside a horizontal keeps only
+                                // its content height; pin the row height so
+                                // the spark below fills the row like the
+                                // product's flexing chart row
+                                ui.set_height(row_h);
                                 let dec_txt = if v.dec_has {
                                     format!("{:.1}", v.decode)
                                 } else {
@@ -661,6 +667,7 @@ impl eframe::App for App {
                             });
                             ui.vertical(|ui| {
                                 ui.set_width(side_w);
+                                ui.set_height(row_h);
                                 let pre_txt = if v.pre_has {
                                     commas(v.prefill)
                                 } else {
@@ -746,7 +753,7 @@ impl eframe::App for App {
                 ui.horizontal(|ui| {
                     let left_w = (ui.available_width() - 340.0 - 56.0).max(200.0);
                     ui.vertical(|ui| {
-                        ui.set_max_width(left_w);
+                        ui.set_width(left_w);
                         if let Some(g) = &v.gpu {
                             ui.horizontal(|ui| {
                                 ui.label(
