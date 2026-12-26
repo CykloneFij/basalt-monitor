@@ -804,9 +804,9 @@ impl eframe::App for App {
                             let total = g.mem_total.max(1.0);
                             let mut x = rect.min.x;
                             for (i, col) in [
-                                palette::FG2,
+                                palette::tier_fill(0),
                                 "#6E9CC9",
-                                palette::RAISED,
+                                palette::FG2,
                                 palette::BASALT_800,
                             ]
                             .iter()
@@ -830,20 +830,17 @@ impl eframe::App for App {
                                 ));
                                 x += w;
                             }
-                            ui.horizontal(|ui| {
-                                for (lab, val) in [
+                            seg_labels(
+                                ui,
+                                rect,
+                                &[
                                     ("Experts", g.vram_parts[0]),
                                     ("KV", g.vram_parts[1]),
                                     ("Other", g.vram_parts[2]),
                                     ("Free", total - g.mem_used),
-                                ] {
-                                    ui.vertical(|ui| {
-                                        ui.colored_label(C(palette::FG3), lab);
-                                        ui.colored_label(C(palette::FG2), format!("{:.1}", val));
-                                    });
-                                    ui.add_space(40.0);
-                                }
-                            });
+                                ],
+                                total,
+                            );
                             ui.add_space(6.0);
                             ui.horizontal(|ui| {
                                 foot(ui, "SM clock", &format!("{:.0} MHz", g.sm_clock));
@@ -901,26 +898,38 @@ impl eframe::App for App {
                         });
                         let (rect, _) =
                             ui.allocate_exact_size(Vec2::new(340.0, 8.0), egui::Sense::hover());
-                        ui.painter().add(egui::epaint::RectShape::new(
+                        // the product's three-way split: experts, other, available
+                        let mut x = rect.min.x;
+                        for (col, frac) in [
+                            (palette::TIER_2, v.ram_parts[0] / v.ram_total),
+                            (palette::RAISED, v.ram_parts[1] / v.ram_total),
+                            (
+                                palette::BASALT_800,
+                                (v.ram_total - v.ram_used).max(0.0) / v.ram_total,
+                            ),
+                        ] {
+                            let w = (rect.width() * frac.clamp(0.0, 1.0) as f32).max(0.0);
+                            ui.painter().add(egui::epaint::RectShape::new(
+                                egui::Rect::from_min_size(
+                                    egui::pos2(x, rect.min.y),
+                                    Vec2::new(w, 8.0),
+                                ),
+                                egui::Rounding::ZERO,
+                                C(col),
+                                Stroke::NONE,
+                            ));
+                            x += w;
+                        }
+                        seg_labels(
+                            ui,
                             rect,
-                            egui::Rounding::ZERO,
-                            C(palette::BASALT_800),
-                            Stroke::NONE,
-                        ));
-                        let w = rect.width() * (v.ram_used / v.ram_total).min(1.0) as f32;
-                        ui.painter().add(egui::epaint::RectShape::new(
-                            egui::Rect::from_min_size(rect.min, Vec2::new(w, 8.0)),
-                            egui::Rounding::ZERO,
-                            C(palette::FG2),
-                            Stroke::NONE,
-                        ));
-                        ui.horizontal(|ui| {
-                            foot(ui, "Experts", &gib(v.ram_parts[0]));
-                            ui.add_space(30.0);
-                            foot(ui, "Other", &gib(v.ram_parts[1]));
-                            ui.add_space(30.0);
-                            foot(ui, "Available", &gib((v.ram_total - v.ram_used).max(0.0)));
-                        });
+                            &[
+                                ("Experts", v.ram_parts[0]),
+                                ("Other", v.ram_parts[1]),
+                                ("Available", (v.ram_total - v.ram_used).max(0.0)),
+                            ],
+                            v.ram_total,
+                        );
                         ui.add_space(4.0);
                         ui.horizontal(|ui| {
                             ui.colored_label(C(palette::FG3), "Read");
@@ -998,6 +1007,47 @@ impl eframe::App for App {
 }
 
 const PILL_NAMES: [&str; 5] = ["Requests", "Stats", "Slots", "Hardware", "Server"];
+
+/// labelledBar's legend row (product _SegLabels): each segment's name over
+/// its value, placed at the segment's start; a label that would collide is
+/// skipped (bar only), the last one keeps the right end when it would not
+/// fit after the others.
+fn seg_labels(ui: &mut egui::Ui, bar: egui::Rect, parts: &[(&str, f64)], total: f64) {
+    let (row, _) = ui.allocate_exact_size(Vec2::new(bar.width(), 34.0), egui::Sense::hover());
+    let t = total.max(1.0);
+    let last = parts.len().saturating_sub(1);
+    let mut at = 0.0f64;
+    let mut prev_end = f32::MIN;
+    for (i, (name, val)) in parts.iter().enumerate() {
+        let frac = *val / t;
+        let need = (name.chars().count().max(4) as f32) * 7.0 + 10.0;
+        let mut x = bar.min.x + (at as f32) * bar.width();
+        at += frac;
+        if i == last {
+            if x + need > row.max.x {
+                x = row.max.x - need;
+            }
+        } else if x < prev_end + 6.0 {
+            continue; // too narrow for its label: the bar keeps it
+        }
+        prev_end = x + need;
+        let body = ui.style().text_styles[&egui::TextStyle::Body].clone();
+        ui.painter().text(
+            egui::pos2(x, row.min.y),
+            egui::Align2::LEFT_TOP,
+            *name,
+            body.clone(),
+            C(palette::FG3),
+        );
+        ui.painter().text(
+            egui::pos2(x, row.min.y + 16.0),
+            egui::Align2::LEFT_TOP,
+            format!("{:.1}", val),
+            body,
+            C(palette::FG2),
+        );
+    }
+}
 
 /// The uncached part of a request's prompt (formatters.read_of).
 fn read_of(r: &Value) -> f64 {

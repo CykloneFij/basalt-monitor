@@ -16,6 +16,7 @@ pub const RAISED: &str = "#1E252B";
 pub const BASALT_800: &str = "#12161A";
 pub const LINE: &str = "#1A2026";
 pub const BASALT_500: &str = "#56616C"; // slot ticks, power-limit dashes
+pub const TIER_2: &str = "#5E6A75"; // RAM experts segment (palette TIER[2])
 pub const FG: &str = "#E9ECEE";
 pub const FG2: &str = "#A7B0B8";
 pub const FG3: &str = "#7E8993";
