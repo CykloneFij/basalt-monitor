@@ -98,6 +98,10 @@ struct View {
     prefill_h: Vec<f64>,
     dec_qual: String,
     pre_qual: String,
+    dec_live: bool,
+    pre_live: bool,
+    dec_best: f64,
+    pre_best: f64,
     experts_pct: f64,
     over_pcie: f64,
     vram_used: f64,
@@ -132,6 +136,10 @@ impl View {
             prefill_h: vec![],
             dec_qual: String::new(),
             pre_qual: String::new(),
+            dec_live: false,
+            pre_live: false,
+            dec_best: 0.0,
+            pre_best: 0.0,
             experts_pct: 0.0,
             over_pcie: 0.0,
             vram_used: 0.0,
@@ -241,6 +249,13 @@ fn parse(view: &mut View, st: &Value, m: &Value) {
     } else {
         "last read".to_string()
     };
+    // live flags + best figures drive the heat tint and the chart axes
+    view.dec_live = generating;
+    view.pre_live = reading && live_pre.unwrap_or(0.0) > 0.0;
+    view.dec_best = g(m, &["best", "decode", "tok_s"])
+        .and_then(|x| x.as_f64())
+        .unwrap_or(0.0);
+    view.pre_best = best_pre.unwrap_or(0.0);
     view.experts_pct = num(reqs.first().and_then(|r| r.get("hit_rate"))) * 100.0;
 
     let hw = m.get("hardware");
@@ -525,19 +540,53 @@ impl eframe::App for App {
                                     &v.dec_qual,
                                     &format!("{:.1}", v.decode),
                                     "tok/s",
+                                    heat_col(v.decode, v.dec_best, v.dec_live),
                                 );
                                 ui.colored_label(
                                     C(palette::FG3),
                                     slot_sub(v.slots_total, v.slots_active),
                                 );
+                                let dv = tail60(&v.decode_h);
                                 let h = ui.available_height().max(18.0);
-                                spark(ui, tail60(&v.decode_h), C(palette::FG2), h);
+                                spark(
+                                    ui,
+                                    &dv,
+                                    if v.dec_live {
+                                        C(palette::ACCENT)
+                                    } else {
+                                        C(palette::FG2)
+                                    },
+                                    0.0,
+                                    nice(dv.iter().fold(40.0f64, |a, &b| a.max(b)).max(v.decode)),
+                                    false,
+                                    h,
+                                );
                             });
                             cols[1].vertical(|ui| {
-                                hero_col(ui, "PREFILL", &v.pre_qual, &commas(v.prefill), "tok/s");
+                                hero_col(
+                                    ui,
+                                    "PREFILL",
+                                    &v.pre_qual,
+                                    &commas(v.prefill),
+                                    "tok/s",
+                                    heat_col(v.prefill, v.pre_best, v.pre_live),
+                                );
                                 ui.colored_label(C(palette::FG3), "last prompt · cached");
+                                let pv = tail60(&v.prefill_h);
                                 let h = ui.available_height().max(18.0);
-                                spark(ui, tail60(&v.prefill_h), C(palette::FG2), h);
+                                spark(
+                                    ui,
+                                    &pv,
+                                    if v.pre_live {
+                                        C(palette::ACCENT)
+                                    } else {
+                                        C(palette::FG2)
+                                    },
+                                    0.0,
+                                    nice(pv.iter().fold(40.0f64, |a, &b| a.max(b)).max(v.prefill)),
+                                    false,
+                                    h,
+                                );
                             });
                             cols[2].vertical(|ui| {
                                 hero_col(
@@ -546,6 +595,7 @@ impl eframe::App for App {
                                     "last request",
                                     &format!("{:.1}", v.experts_pct),
                                     "%",
+                                    C(palette::FG),
                                 );
                                 ui.horizontal(|ui| {
                                     ui.colored_label(C(palette::FG3), "Over PCIe");
@@ -612,6 +662,23 @@ impl eframe::App for App {
                                 );
                             });
                             ui.add_space(8.0);
+                            // chart axes mirror the product's sbChart feeds
+                            let p_top = if g.power_limit > 0.0 {
+                                g.power_limit
+                            } else {
+                                g.power_h.iter().cloned().fold(1.0, f64::max)
+                            };
+                            let p_hline = g.power_limit > 0.0;
+                            let t_lo = if g.temp_h.is_empty() {
+                                40.0
+                            } else {
+                                (40.0_f64).min(minv(&g.temp_h).floor() - 5.0)
+                            };
+                            let t_hi = if g.temp_h.is_empty() {
+                                85.0
+                            } else {
+                                (85.0_f64).max(maxv(&g.temp_h).ceil() + 5.0)
+                            };
                             ui.columns(3, |cols| {
                                 cols[0].vertical(|ui| {
                                     metric_row(
@@ -621,6 +688,9 @@ impl eframe::App for App {
                                         &format!("{:.0}%", g.util),
                                         spark_vals(&g.util_h),
                                         C(palette::ACCENT),
+                                        0.0,
+                                        100.0,
+                                        false,
                                     );
                                 });
                                 cols[1].vertical(|ui| {
@@ -631,6 +701,9 @@ impl eframe::App for App {
                                         &format!("{:.0} / {:.0} W", g.power, g.power_limit),
                                         spark_vals(&g.power_h),
                                         C(palette::FG2),
+                                        0.0,
+                                        p_top,
+                                        p_hline,
                                     );
                                 });
                                 cols[2].vertical(|ui| {
@@ -645,6 +718,9 @@ impl eframe::App for App {
                                         &format!("{:.0} °C", g.temp),
                                         spark_vals(&g.temp_h),
                                         C(palette::FG2),
+                                        t_lo,
+                                        t_hi,
+                                        false,
                                     );
                                 });
                             });
@@ -800,7 +876,16 @@ impl eframe::App for App {
                             );
                         });
                         let hi = tail60(&v.disk_hist).iter().cloned().fold(10.0f64, f64::max);
-                        spark(ui, tail60(&v.disk_hist), C(palette::FG2), 22.0);
+                        let rv = tail60(&v.disk_hist);
+                        spark(
+                            ui,
+                            &rv,
+                            C(palette::FG2),
+                            0.0,
+                            nice(rv.iter().fold(10.0f64, |a, &b| a.max(b))),
+                            false,
+                            26.0,
+                        );
                         ui.horizontal(|ui| {
                             foot(ui, "Page cache", &format!("{:.1} GiB", gib(v.ram_parts[2])));
                             ui.add_space(24.0);
@@ -858,7 +943,7 @@ fn slot_sub(total: f64, active: f64) -> String {
     }
 }
 
-fn hero_col(ui: &mut egui::Ui, key: &str, qual: &str, value: &str, unit: &str) {
+fn hero_col(ui: &mut egui::Ui, key: &str, qual: &str, value: &str, unit: &str, col: Color32) {
     ui.horizontal(|ui| {
         ui.colored_label(C(palette::FG3), key);
         ui.colored_label(C(palette::FG3), qual);
@@ -868,11 +953,37 @@ fn hero_col(ui: &mut egui::Ui, key: &str, qual: &str, value: &str, unit: &str) {
             RichText::new(value)
                 .size(42.0)
                 .family(FontFamily::Monospace)
-                .color(C(palette::FG)),
+                .color(col),
         );
         ui.add_space(6.0);
         ui.colored_label(C(palette::FG3), unit);
     });
+}
+
+const NICE_STEPS: [f64; 27] = [
+    10.0, 20.0, 50.0, 100.0, 120.0, 150.0, 160.0, 200.0, 250.0, 300.0, 400.0, 500.0, 600.0, 800.0,
+    1000.0, 1200.0, 1500.0, 2000.0, 3000.0, 4000.0, 5000.0, 8000.0, 10000.0, 16000.0, 20000.0,
+    32000.0, 50000.0,
+];
+
+/// console-kit's nice: the first step at least 1.15x the value.
+fn nice(v: f64) -> f64 {
+    NICE_STEPS
+        .iter()
+        .find(|s| **s >= v * 1.15)
+        .copied()
+        .unwrap_or_else(|| (v * 1.15 / 10000.0).ceil() * 10000.0)
+}
+
+/// hero figure heat tint: the ember ramp only while the engine moves.
+fn heat_col(v: f64, best: f64, live: bool) -> Color32 {
+    if !live {
+        return C(palette::FG);
+    }
+    let top = ((best.max(v) * 1.1) / 100.0).ceil() * 100.0;
+    let top = top.max(400.0);
+    let t = (v / top).clamp(0.56, 1.0);
+    palette::heat_at(t as f32)
 }
 
 fn foot(ui: &mut egui::Ui, k: &str, v: &str) {
@@ -886,7 +997,17 @@ fn spark_vals(h: &[f64]) -> Vec<f64> {
     tail60(h).to_vec()
 }
 
-fn metric_row(ui: &mut egui::Ui, name: &str, mid: &str, right: &str, vals: Vec<f64>, col: Color32) {
+fn metric_row(
+    ui: &mut egui::Ui,
+    name: &str,
+    mid: &str,
+    right: &str,
+    vals: Vec<f64>,
+    col: Color32,
+    lo: f64,
+    hi: f64,
+    hline: bool,
+) {
     ui.horizontal(|ui| {
         ui.colored_label(C(palette::FG2), name);
         ui.colored_label(C(palette::FG3), mid);
@@ -894,34 +1015,91 @@ fn metric_row(ui: &mut egui::Ui, name: &str, mid: &str, right: &str, vals: Vec<f
             ui.colored_label(C(palette::FG), right);
         });
     });
-    spark(ui, &vals, col, 16.0);
+    spark(ui, &vals, col, lo, hi, hline, 48.0);
     ui.add_space(4.0);
 }
 
-fn spark(ui: &mut egui::Ui, vals: &[f64], col: Color32, h: f32) {
+/// sbChart parity: fixed-axis line with a gradient tint under it
+/// (.16 at the segment top fading to .02 at the bottom), the LINE base
+/// line at the bottom and, when asked, the dashed BASALT_500 limit line.
+fn spark(ui: &mut egui::Ui, vals: &[f64], col: Color32, lo: f64, hi: f64, hline: bool, h: f32) {
     let w = ui.available_width().min(600.0);
     let (rect, _) = ui.allocate_exact_size(Vec2::new(w, h), egui::Sense::hover());
-    if vals.len() < 2 {
+    if vals.len() < 2 || hi <= lo {
         return;
     }
-    let lo = 0.0;
-    let hi = vals.iter().cloned().fold(1.0f64, f64::max) * 1.1;
+    let span = hi - lo;
     let n = vals.len() as f32 - 1.0;
     let pts: Vec<egui::Pos2> = vals
         .iter()
         .enumerate()
         .map(|(i, v)| {
+            let frac = ((100.0 - (v - lo) / span * 100.0).clamp(1.0, 99.0)) as f32;
             egui::pos2(
                 rect.min.x + rect.width() * (i as f32 / n),
-                rect.max.y - rect.height() * (((v - lo) / (hi - lo)).clamp(0.0, 1.0) as f32),
+                rect.min.y + frac / 100.0 * rect.height(),
             )
         })
         .collect();
+    ui.painter().add(egui::epaint::Shape::LineSegment {
+        points: [rect.min, egui::pos2(rect.max.x, rect.max.y)],
+        stroke: Stroke::new(1.0, C(palette::LINE)),
+    });
+    if hline {
+        let y = rect.min.y + 1.0;
+        let mut x = rect.min.x;
+        while x < rect.max.x {
+            let x2 = (x + 2.0).min(rect.max.x);
+            ui.painter().add(egui::epaint::Shape::LineSegment {
+                points: [egui::pos2(x, y), egui::pos2(x2, y)],
+                stroke: Stroke::new(1.0, C(palette::BASALT_500)),
+            });
+            x = x2 + 3.0;
+        }
+    }
+    // accent tint when the stroke is accent, grey otherwise
+    let tint: (u8, u8, u8) = if col == C(palette::ACCENT) {
+        (255, 122, 61)
+    } else {
+        (154, 164, 173)
+    };
+    let top = pts.iter().map(|p| p.y).fold(f32::MAX, f32::min);
+    let ramp = |y: f32| {
+        let f = if rect.max.y > top {
+            (y - top) / (rect.max.y - top)
+        } else {
+            0.0
+        };
+        0.16 + (0.02 - 0.16) * f.clamp(0.0, 1.0)
+    };
+    let mut mesh = egui::epaint::Mesh::default();
+    for pair in pts.windows(2) {
+        let (a, b) = (pair[0], pair[1]);
+        let base = mesh.vertices.len() as u32;
+        for (p, bot) in [(a, false), (b, false), (a, true), (b, true)] {
+            let alpha = if bot { 0.02 } else { ramp(p.y) };
+            mesh.vertices.push(egui::epaint::Vertex {
+                pos: egui::pos2(p.x, if bot { rect.max.y } else { p.y }),
+                uv: egui::pos2(0.0, 0.0),
+                color: Color32::from_rgba_unmultiplied(
+                    tint.0,
+                    tint.1,
+                    tint.2,
+                    (alpha * 255.0) as u8,
+                ),
+            });
+        }
+        mesh.indices
+            .extend_from_slice(&[base, base + 1, base + 2, base + 1, base + 3, base + 2]);
+    }
+    if !mesh.vertices.is_empty() {
+        ui.painter().add(egui::epaint::Shape::Mesh(mesh));
+    }
     ui.painter().add(egui::epaint::PathShape {
         points: pts,
         closed: false,
         fill: Color32::TRANSPARENT,
-        stroke: Stroke::new(1.2, col),
+        stroke: Stroke::new(1.5, col),
     });
 }
 

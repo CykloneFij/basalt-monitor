@@ -15,6 +15,7 @@ pub const SURFACE: &str = "#0C0F12";
 pub const RAISED: &str = "#1E252B";
 pub const BASALT_800: &str = "#12161A";
 pub const LINE: &str = "#1A2026";
+pub const BASALT_500: &str = "#56616C"; // slot ticks, power-limit dashes
 pub const FG: &str = "#E9ECEE";
 pub const FG2: &str = "#A7B0B8";
 pub const FG3: &str = "#7E8993";
@@ -49,7 +50,10 @@ const STOPS: [(f32, (u8, u8, u8)); 6] = [
 
 pub fn heat_at(t: f32) -> Color32 {
     let t = t.clamp(0.0, 1.0);
-    let i = STOPS.iter().position(|s| s.0 >= t).unwrap_or(STOPS.len() - 1);
+    let i = STOPS
+        .iter()
+        .position(|s| s.0 >= t)
+        .unwrap_or(STOPS.len() - 1);
     let b = STOPS[i.min(STOPS.len() - 1)];
     let a = STOPS[i.saturating_sub(1)];
     let f = if b.0 == a.0 {
