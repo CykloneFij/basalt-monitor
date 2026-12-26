@@ -21,7 +21,7 @@ jobs:
         run: |
           New-Item -ItemType Directory -Path dist | Out-Null
           Compress-Archive -Path spike-rust/target/release/basalt-monitor-spike.exe `
-            -DestinationPath dist/basalt_monitor-0.1.0_windows_x64_portable_rust.zip
+            -DestinationPath dist/basalt_monitor-0.1.1_windows_x64_portable_rust.zip
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
@@ -33,9 +33,9 @@ jobs:
         shell: bash
         # the spike lives on its own tag so v0.1.0 stays untouched
         run: |
-          gh release view spike-rust-v0.1.0 --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 \
-            || gh release create spike-rust-v0.1.0 \
-               --title "Rust spike 0.1.0" \
-               --notes "M15 egui probe: Hardware view + experts grid. Measurement only, not a product." \
+          gh release view spike-rust-v0.1.1 --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 \
+            || gh release create spike-rust-v0.1.1 \
+               --title "Rust spike 0.1.1" \
+               --notes "M15 egui probe: all five views, geometry persistence, house taskbar icon. Measurement only, not a product." \
                --repo "$GITHUB_REPOSITORY"
-          gh release upload spike-rust-v0.1.0 dist/*.zip --clobber --repo "$GITHUB_REPOSITORY"
+          gh release upload spike-rust-v0.1.1 dist/*.zip --clobber --repo "$GITHUB_REPOSITORY"

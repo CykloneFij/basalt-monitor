@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "basalt-monitor"
-version = "0.1.0"
+version = "0.1.1"
 description = "GTK4 desktop monitor for the Basalt engine"
 requires-python = ">=3.12"
 dependencies = []   # GTK4 comes from the system (python-gobject)
