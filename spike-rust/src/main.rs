@@ -204,6 +204,11 @@ struct App {
     f_agent_url: String,
     f_agent_pass: String,
     connect_err: String,
+    // window geometry persistence (2026-12-26): last saved snapshot,
+    // last geometry seen, and the debounce start
+    geo_saved: Option<(f32, f32, f32, f32)>,
+    geo_seen: Option<(f32, f32, f32, f32)>,
+    geo_pending: Option<Instant>,
     data: model::Data,
     figs: std::collections::HashMap<i64, model::SlotFig>,
     req_recent: usize,
@@ -1296,6 +1301,45 @@ impl eframe::App for App {
                 }
             }
         }
+        // --- window geometry persistence: debounce a settle, then
+        // write; the close event flushes at once so a resize-then-quit
+        // keeps the last move.  egui 0.27 reports no resize/move events,
+        // so the rects are compared against the last ones seen.
+        let (minimized, inner, outer, closed) = ctx.input(|i| {
+            let v = i.viewport();
+            (
+                v.minimized.unwrap_or(false),
+                v.inner_rect.map(|r| r.size()),
+                v.outer_rect.map(|r| r.min),
+                v.events
+                    .iter()
+                    .any(|e| matches!(e, egui::ViewportEvent::Close)),
+            )
+        });
+        if !minimized {
+            if let (Some(s), Some(o)) = (inner, outer) {
+                let g = (s.x, s.y, o.x, o.y);
+                if geo_sane(g) {
+                    if closed {
+                        save_spike_geo(g);
+                        self.geo_saved = Some(g);
+                        self.geo_pending = None;
+                    } else if self.geo_seen != Some(g) {
+                        self.geo_seen = Some(g);
+                        self.geo_pending = Some(Instant::now());
+                    } else if self.geo_saved != Some(g) {
+                        if let Some(t) = self.geo_pending {
+                            if t.elapsed() >= Duration::from_secs_f32(1.0) {
+                                save_spike_geo(g);
+                                self.geo_saved = Some(g);
+                                self.geo_pending = None;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         if busy || self.seq_seen != 0 {
             ctx.request_repaint_after(Duration::from_millis(22));
         } else if !self.agent_url.is_empty() {
@@ -1662,6 +1706,41 @@ fn product_conf() -> (String, String) {
     }
 }
 
+/// Window geometry is sane when the size is plausible and the position
+/// finite; load and save both check.
+fn geo_sane(g: (f32, f32, f32, f32)) -> bool {
+    (400.0..=8000.0).contains(&g.0)
+        && (400.0..=8000.0).contains(&g.1)
+        && g.2.is_finite()
+        && g.3.is_finite()
+}
+
+/// The spike's own settings file beside the product's config.json and
+/// agent.json: window geometry, so the window reopens where it was left
+/// (2026-12-26).  Geometry cannot live in config.json — the product's
+/// save rewrites that with {url, key} only.
+fn load_spike_geo() -> Option<(f32, f32, f32, f32)> {
+    let data = std::fs::read_to_string(config_dir().join("spike.json"))
+        .ok()
+        .and_then(|s| serde_json::from_str::<Value>(&s).ok())?;
+    let f = |k: &str| data.get(k).and_then(|v| v.as_f64()).map(|x| x as f32);
+    let g = (f("inner_w")?, f("inner_h")?, f("x")?, f("y")?);
+    geo_sane(g).then_some(g)
+}
+
+fn save_spike_geo(g: (f32, f32, f32, f32)) {
+    let dir = config_dir();
+    let _ = std::fs::create_dir_all(&dir);
+    let body = serde_json::json!({
+        "inner_w": g.0,
+        "inner_h": g.1,
+        "x": g.2,
+        "y": g.3,
+    })
+    .to_string();
+    let _ = std::fs::write(dir.join("spike.json"), body);
+}
+
 /// conf.py save's shape: atomic tmp + rename, mode 0600, never raises.
 fn save_conf(url: &str, key: &str) {
     let dir = config_dir();
@@ -1756,10 +1835,15 @@ fn main() {
         let st = agent_stop.clone();
         std::thread::spawn(move || agent::poll_loop(&b, &p, &sh, &st));
     }
+    // reopen where the window was left: spike.json beside the confs
+    let geo = load_spike_geo();
     let mut opts = eframe::NativeOptions::default();
-    opts.viewport = egui::ViewportBuilder::default()
-        .with_inner_size([1280.0, 800.0])
-        .with_title("Basalt monitor (rust spike)");
+    let mut viewport = egui::ViewportBuilder::default().with_title("Basalt monitor (rust spike)");
+    viewport = match geo {
+        Some((w, h, x, y)) => viewport.with_inner_size([w, h]).with_position([x, y]),
+        None => viewport.with_inner_size([1280.0, 800.0]),
+    };
+    opts.viewport = viewport;
     let app = App {
         shared,
         seq_seen: 0,
@@ -1788,6 +1872,9 @@ fn main() {
         f_agent_url: String::new(),
         f_agent_pass: String::new(),
         connect_err: String::new(),
+        geo_saved: geo,
+        geo_seen: None,
+        geo_pending: None,
         data: model::Data::default(),
         figs: std::collections::HashMap::new(),
         req_recent: 5,
