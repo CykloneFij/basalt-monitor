@@ -5,4 +5,5 @@ build/
 dist/
 src/
 pkg/
-*.bak-*
+*.bak-*spike-rust/target/
+!spike-rust/src/

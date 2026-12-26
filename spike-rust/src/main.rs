@@ -1,0 +1,761 @@
+//! M15 spike: egui probe of the basalt-monitor Hardware view.
+//! Same palette, same heat model, same layout intent as the GTK4 app —
+//! here to measure build/packaging/size/RAM, not to replace it.
+mod api;
+mod heat;
+mod map;
+mod palette;
+
+use eframe::egui::{self, Color32, FontFamily, RichText, Stroke, Vec2};
+use serde_json::Value;
+use std::time::{Duration, Instant};
+
+fn C(s: &str) -> Color32 {
+    palette::hex(s)
+}
+
+fn g<'a>(v: &'a Value, path: &[&str]) -> Option<&'a Value> {
+    let mut cur = v;
+    for p in path {
+        cur = cur.get(*p)?;
+    }
+    Some(cur)
+}
+
+fn num(v: Option<&Value>) -> f64 {
+    v.and_then(|x| x.as_f64()).unwrap_or(0.0)
+}
+
+fn tail60(v: &[f64]) -> &[f64] {
+    if v.len() > 60 {
+        &v[v.len() - 60..]
+    } else {
+        v
+    }
+}
+
+fn hist(v: &Value, path: &[&str]) -> Vec<f64> {
+    let mut cur = v;
+    for p in path {
+        match cur.get(*p) {
+            Some(next) => cur = next,
+            None => return Vec::new(),
+        }
+    }
+    cur.as_array()
+        .map(|arr| arr.iter().filter_map(|x| x.as_f64()).collect())
+        .unwrap_or_default()
+}
+
+fn hist_key(v: &Value, idx: u64, key: &str) -> Vec<f64> {
+    // history.gpus entries carry a LIST per key, not a scalar
+    v.get("history")
+        .and_then(|h| h.get("gpus"))
+        .and_then(|a| a.as_array())
+        .and_then(|arr| {
+            arr.iter()
+                .find(|x| x.get("index").and_then(|i| i.as_u64()) == Some(idx))
+                .and_then(|x| x.get(key))
+                .and_then(|a| a.as_array())
+        })
+        .map(|arr| arr.iter().filter_map(|v| v.as_f64()).collect())
+        .unwrap_or_default()
+}
+
+struct Gpu {
+    idx: u64,
+    name: String,
+    util: f64,
+    power: f64,
+    power_limit: f64,
+    temp: f64,
+    util_h: Vec<f64>,
+    power_h: Vec<f64>,
+    temp_h: Vec<f64>,
+    mem_used: f64,
+    mem_total: f64,
+    vram_parts: [f64; 3],
+    sm_clock: f64,
+    mem_clock: f64,
+    pcie: String,
+    rx: f64,
+    tx: f64,
+    expert_slots: f64,
+    throttle: String,
+}
+
+struct View {
+    model: String,
+    version: String,
+    uptime_s: f64,
+    loaded: bool,
+    slots_total: f64,
+    slots_active: f64,
+    req_count: f64,
+    decode: f64,
+    decode_h: Vec<f64>,
+    prefill: f64,
+    prefill_h: Vec<f64>,
+    experts_pct: f64,
+    over_pcie: f64,
+    vram_used: f64,
+    vram_total: f64,
+    gpu: Option<Gpu>,
+    cpu_name: String,
+    cpu_pct: f64,
+    ram_used: f64,
+    ram_total: f64,
+    ram_parts: [f64; 3],
+    disk_read_mb: f64,
+    disk_hist: Vec<f64>,
+    driver: String,
+    cuda: String,
+    experts_total: f64,
+    experts_vram: f64,
+}
+
+impl View {
+    fn empty() -> Self {
+        View {
+            model: "—".into(),
+            version: "—".into(),
+            uptime_s: 0.0,
+            loaded: false,
+            slots_total: 0.0,
+            slots_active: 0.0,
+            req_count: 0.0,
+            decode: 0.0,
+            decode_h: vec![],
+            prefill: 0.0,
+            prefill_h: vec![],
+            experts_pct: 0.0,
+            over_pcie: 0.0,
+            vram_used: 0.0,
+            vram_total: 0.0,
+            gpu: None,
+            cpu_name: "—".into(),
+            cpu_pct: 0.0,
+            ram_used: 0.0,
+            ram_total: 1.0,
+            ram_parts: [0.0; 3],
+            disk_read_mb: 0.0,
+            disk_hist: vec![],
+            driver: "—".into(),
+            cuda: "—".into(),
+            experts_total: 0.0,
+            experts_vram: 0.0,
+        }
+    }
+}
+
+struct App {
+    shared: api::Shared,
+    seq_seen: u64,
+    view: View,
+    tier: Vec<u64>,
+    recent: Vec<f64>,
+    routed: Vec<f64>,
+    field: heat::HeatField,
+    field_n: usize,
+    raster: map::Raster,
+    last: Option<Instant>,
+    report: bool,
+    first_frame: Option<Instant>,
+}
+
+fn parse(view: &mut View, st: &Value, m: &Value) {
+    view.model = g(st, &["model"]).and_then(|x| x.as_str()).unwrap_or("—").to_string();
+    view.version = g(m, &["engine", "version"]).and_then(|x| x.as_str()).unwrap_or("—").to_string();
+    view.uptime_s = num(g(st, &["uptime_s"]));
+    view.loaded = g(st, &["loaded"]).and_then(|x| x.as_bool()).unwrap_or(false);
+    view.slots_total = num(g(m, &["live", "slots", "total"]));
+    view.slots_active = num(g(m, &["live", "slots", "active"]));
+    let reqs = m.get("requests").and_then(|a| a.as_array()).cloned().unwrap_or_default();
+    view.req_count = reqs.len() as f64;
+    if let Some(r0) = reqs.first() {
+        view.decode = num(r0.get("decode_tok_s"));
+        view.over_pcie = num(r0.get("pcie_share"));
+    }
+    view.decode_h = hist(m, &["history", "tok_s"]);
+    view.prefill_h = hist(m, &["history", "prefill_tok_s_mean"]);
+    view.prefill = view
+        .prefill_h
+        .last()
+        .copied()
+        .or_else(|| g(m, &["best", "prefill", "tok_s"]).and_then(|x| x.as_f64()))
+        .unwrap_or(0.0);
+    view.experts_pct = num(reqs.first().and_then(|r| r.get("hit_rate"))) * 100.0;
+
+    let hw = m.get("hardware");
+    let statics = m.get("hardware_static");
+    if let Some(hw) = hw {
+        view.cpu_pct = num(hw.get("cpu"));
+        view.ram_used = num(hw.get("ram_used")) / (1 << 30) as f64;
+        view.ram_total = (num(hw.get("ram_total")) / (1 << 30) as f64).max(1.0);
+        view.disk_read_mb = num(hw.get("disk_read_mb"));
+        view.disk_hist = hw
+            .get("disk_hist")
+            .and_then(|a| a.as_array())
+            .map(|arr| arr.iter().filter_map(|x| x.as_f64()).collect())
+            .unwrap_or_default();
+        view.ram_parts = [
+            num(g(hw, &["ram_parts", "experts"])),
+            num(g(hw, &["ram_parts", "other"])),
+            num(g(hw, &["ram_parts", "page_cache"])),
+        ];
+        let gpus = hw.get("gpus").and_then(|a| a.as_array()).cloned().unwrap_or_default();
+        if let Some(g0) = gpus.first() {
+            let idx = num(g0.get("index")) as u64;
+            let name = statics
+                .and_then(|s| s.get("gpus"))
+                .and_then(|a| a.get(0))
+                .and_then(|x| x.get("name"))
+                .and_then(|x| x.as_str())
+                .unwrap_or("GPU")
+                .replace("NVIDIA ", "")
+                .replace("GeForce ", "")
+                .to_string();
+            let parts = g0.get("vram_parts");
+            view.gpu = Some(Gpu {
+                idx,
+                name,
+                util: num(g0.get("util")),
+                power: num(g0.get("power")),
+                power_limit: num(g0.get("power_limit")),
+                temp: num(g0.get("temp")),
+                util_h: hist_key(m, idx, "util"),
+                power_h: hist_key(m, idx, "power"),
+                temp_h: hist_key(m, idx, "temp"),
+                mem_used: num(g0.get("mem_used")) / (1 << 30) as f64,
+                mem_total: num(g0.get("mem_total")) / (1 << 30) as f64,
+                vram_parts: [
+                    num(parts.and_then(|p| p.get("experts"))) / (1 << 30) as f64,
+                    num(parts.and_then(|p| p.get("kv"))) / (1 << 30) as f64,
+                    num(parts.and_then(|p| p.get("other"))) / (1 << 30) as f64,
+                ],
+                sm_clock: num(g0.get("sm_clock")),
+                mem_clock: num(g0.get("mem_clock")),
+                pcie: format!(
+                    "Gen{} x{}",
+                    num(g0.get("pcie_gen")) as u32,
+                    num(g0.get("pcie_width")) as u32
+                ),
+                rx: num(g0.get("pcie_rx_mb")),
+                tx: num(g0.get("pcie_tx_mb")),
+                expert_slots: num(g0.get("expert_slots")),
+                throttle: g0.get("throttle").and_then(|x| x.as_str()).unwrap_or("").to_string(),
+            });
+            view.experts_vram = view.gpu.as_ref().map(|x| x.expert_slots).unwrap_or(0.0);
+        }
+    }
+    if let Some(s) = statics {
+        view.cpu_name = s
+            .get("cpu_name")
+            .and_then(|x| x.as_str())
+            .unwrap_or("—")
+            .to_uppercase()
+            .replace("(R) ", "")
+            .replace("(TM) ", "")
+            .split(" CPU @")
+            .next()
+            .unwrap_or("—")
+            .to_string();
+        view.driver = s.get("driver").and_then(|x| x.as_str()).unwrap_or("—").to_string();
+        view.cuda = s.get("cuda").and_then(|x| x.as_str()).unwrap_or("—").to_string();
+    }
+    view.experts_total = num(m.get("experts_map").and_then(|e| e.get("total")));
+}
+
+fn gib(v: f64) -> String {
+    format!("{:.1}", v)
+}
+
+fn commas(v: f64) -> String {
+    let s = format!("{:.0}", v);
+    let mut out = String::new();
+    for (i, ch) in s.chars().enumerate() {
+        if i > 0 && (s.len() - i) % 3 == 0 {
+            out.push(',');
+        }
+        out.push(ch);
+    }
+    out
+}
+
+fn up_hm(s: f64) -> String {
+    let h = (s / 3600.0) as u32;
+    format!("{}h {:02}m", h, ((s % 3600.0) / 60.0) as u32)
+}
+
+impl eframe::App for App {
+    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        if self.report && self.first_frame.is_none() {
+            self.first_frame = Some(Instant::now());
+        }
+        let (st, m, seq) = {
+            let g = self.shared.lock().unwrap();
+            (g.status.clone(), g.metrics.clone(), g.seq)
+        };
+        if seq != self.seq_seen && !m.is_null() {
+            self.seq_seen = seq;
+            parse(&mut self.view, &st, &m);
+            if std::env::var("BASALT_SPIKE_DEBUG").is_ok() {
+                eprintln!(
+                    "dbg: tier={} recent={} routed={} tok_s={} hist_gpus={}",
+                    m.get("experts_map").and_then(|e| e.get("tier")).and_then(|a| a.as_array()).map(|a| a.len()).unwrap_or(0),
+                    m.get("experts_map").and_then(|e| e.get("recent")).and_then(|a| a.as_array()).map(|a| a.len()).unwrap_or(0),
+                    m.get("experts_map").and_then(|e| e.get("routed")).and_then(|a| a.as_array()).map(|a| a.len()).unwrap_or(0),
+                    hist(&m, &["history", "tok_s"]).len(),
+                    m.get("history").and_then(|h| h.get("gpus")).and_then(|a| a.as_array()).map(|a| a.len()).unwrap_or(0),
+                );
+            }
+            if let Some(em) = m.get("experts_map") {
+                self.tier = em
+                    .get("tier")
+                    .and_then(|a| a.as_array())
+                    .map(|arr| arr.iter().filter_map(|x| x.as_u64()).collect())
+                    .unwrap_or_default();
+                self.recent = em
+                    .get("recent")
+                    .and_then(|a| a.as_array())
+                    .map(|arr| arr.iter().filter_map(|x| x.as_f64()).collect())
+                    .unwrap_or_default();
+                self.routed = em
+                    .get("routed")
+                    .and_then(|a| a.as_array())
+                    .map(|arr| arr.iter().filter_map(|x| x.as_f64()).collect())
+                    .unwrap_or_default();
+            }
+            if self.routed.len() != self.field_n {
+                self.field_n = self.routed.len();
+                self.field = heat::HeatField::new(self.field_n);
+            }
+            if !self.routed.is_empty() {
+                self.field.feed(&self.routed);
+            }
+        }
+        let now = Instant::now();
+        let mut busy = false;
+        if let Some(l) = self.last {
+            let dt = (now - l).as_secs_f32().min(0.1);
+            busy = self.field.step(dt);
+        }
+        self.last = Some(now);
+
+        // --- footer: keys + pills ---
+        egui::TopBottomPanel::bottom("footer").show(ctx, |ui| {
+            ui.add_space(6.0);
+            ui.colored_label(C(palette::FG3), "q quit · g grid on · r requests 10");
+            ui.add_space(4.0);
+            ui.horizontal(|ui| {
+                let pills: [(&str, String, bool); 5] = [
+                    ("Requests", format!("{}", self.view.req_count as u32), false),
+                    ("Stats", String::new(), false),
+                    ("Slots", format!("{} slot", self.view.slots_total as u32), false),
+                    (
+                        "Hardware",
+                        format!("{} GPU", self.view.gpu.as_ref().map(|_| 1).unwrap_or(0)),
+                        true,
+                    ),
+                    ("Server", String::new(), false),
+                ];
+                for (label, count, active) in pills {
+                    let stroke = if active {
+                        Stroke::new(1.5, C(palette::ACCENT))
+                    } else {
+                        Stroke::new(1.0, C(palette::LINE))
+                    };
+                    egui::Frame::default()
+                        .stroke(stroke)
+                        .rounding(8.0)
+                        .inner_margin(egui::Margin::symmetric(14.0, 6.0))
+                        .show(ui, |ui| {
+                            ui.horizontal(|ui| {
+                                ui.colored_label(C(palette::FG2), label);
+                                if !count.is_empty() {
+                                    ui.colored_label(C(palette::FG3), count);
+                                }
+                            });
+                        });
+                    ui.add_space(10.0);
+                }
+            });
+            ui.add_space(6.0);
+        });
+
+        egui::CentralPanel::default().show(ctx, |ui| {
+            let v = &self.view;
+            // --- top strip ---
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("basalt ").color(C(palette::FG3)));
+                ui.label(RichText::new(&v.model).strong().color(C(palette::FG)));
+                ui.colored_label(
+                    C(palette::FG3),
+                    format!(
+                        "· engine {} · up {} · ",
+                        v.version,
+                        up_hm(v.uptime_s)
+                    ),
+                );
+                ui.colored_label(
+                    C(if v.loaded { palette::OK } else { palette::WARN }),
+                    if v.loaded { "loaded" } else { "loading" },
+                );
+                ui.colored_label(
+                    C(palette::FG3),
+                    format!(" · slots {}/{}", v.slots_active as u32, v.slots_total as u32),
+                );
+            });
+
+            // --- hero row: three columns.  horizontal() let the first two
+            // eat the width and clipped the third off-screen; columns()
+            // keeps them side by side like the product. ---
+            ui.columns(3, |cols| {
+                cols[0].vertical(|ui| {
+                    hero_col(ui, "DECODE", "last request", &format!("{:.1}", v.decode), "tok/s");
+                    ui.colored_label(C(palette::FG3), format!("{} slot · {}", v.slots_total as u32, if v.slots_active < 1.0 { "idle" } else { "active" }));
+                    spark(ui, tail60(&v.decode_h), C(palette::FG2), 18.0);
+                });
+                cols[1].vertical(|ui| {
+                    hero_col(ui, "PREFILL", "last read", &commas(v.prefill), "tok/s");
+                    ui.colored_label(C(palette::FG3), "last prompt · cached");
+                    spark(ui, tail60(&v.prefill_h), C(palette::FG2), 18.0);
+                });
+                cols[2].vertical(|ui| {
+                    hero_col(ui, "EXPERTS", "last request", &format!("{:.1}", v.experts_pct), "%");
+                    ui.horizontal(|ui| {
+                        ui.colored_label(C(palette::FG3), "Over PCIe");
+                        ui.colored_label(C(palette::FG2), format!("{:.1}%", v.over_pcie * 100.0));
+                        ui.colored_label(C(palette::FG3), "CPU");
+                        ui.colored_label(C(palette::FG2), format!("{:.1}%", v.cpu_pct));
+                    });
+                    let mw = ui.available_width();
+                    let (rect, _) = ui.allocate_exact_size(Vec2::new(mw, mw * 0.9), egui::Sense::hover());
+                    let mut field_guard = &mut self.field;
+                    map::draw(
+                        &mut self.raster,
+                        ctx,
+                        &ui.painter(),
+                        rect,
+                        &self.tier,
+                        &self.recent,
+                        field_guard,
+                    );
+                    let per_cell = if self.tier.is_empty() {
+                        0
+                    } else {
+                        (v.experts_total / self.tier.len() as f64).round() as u32
+                    };
+                    ui.colored_label(
+                        C(palette::FG3),
+                        format!("{} experts a cell · Glow: busier than usual", per_cell),
+                    );
+                });
+            });
+            ui.add_space(14.0);
+
+            // --- hardware body: gpu left, system column right ---
+            ui.horizontal(|ui| {
+                let left_w = (ui.available_width() - 340.0 - 56.0).max(200.0);
+                ui.vertical(|ui| {
+                    ui.set_max_width(left_w);
+                    if let Some(g) = &v.gpu {
+                        ui.horizontal(|ui| {
+                            ui.label(RichText::new(format!("GPU {} · {}", g.idx, g.name)).strong().color(C(palette::FG)));
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                ui.colored_label(C(palette::FG3), format!("{} °C · {}", g.temp as u32, g.pcie));
+                            });
+                        });
+                        ui.add_space(8.0);
+                        ui.columns(3, |cols| {
+                            cols[0].vertical(|ui| {
+                                metric_row(ui, "Load", &mm_avg(&g.util_h, g.util, "%"), &format!("{:.0}%", g.util), spark_vals(&g.util_h), C(palette::ACCENT));
+                            });
+                            cols[1].vertical(|ui| {
+                                metric_row(ui, "Power", &format!("Avg {:.0} W", avg(&g.power_h)), &format!("{:.0} / {:.0} W", g.power, g.power_limit), spark_vals(&g.power_h), C(palette::FG2));
+                            });
+                            cols[2].vertical(|ui| {
+                                metric_row(ui, "Temp", &format!("Min {:.0} · Max {:.0}", minv(&g.temp_h), maxv(&g.temp_h)), &format!("{:.0} °C", g.temp), spark_vals(&g.temp_h), C(palette::FG2));
+                            });
+                        });
+                        ui.add_space(6.0);
+                        // vram bar
+                        ui.horizontal(|ui| {
+                            ui.colored_label(C(palette::FG3), "VRAM");
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                ui.colored_label(C(palette::FG2), format!("{}/{} GiB", gib(g.mem_used), gib(g.mem_total)));
+                            });
+                        });
+                        let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 8.0), egui::Sense::hover());
+                        let total = g.mem_total.max(1.0);
+                        let mut x = rect.min.x;
+                        for (i, col) in [palette::FG2, "#6E9CC9", palette::RAISED, palette::BASALT_800].iter().enumerate() {
+                            let frac = match i {
+                                0 => g.vram_parts[0] / total,
+                                1 => g.vram_parts[1] / total,
+                                2 => g.vram_parts[2] / total,
+                                _ => (total - g.mem_used) / total,
+                            };
+                            let w = (rect.width() * frac as f32).max(0.0);
+                            ui.painter().add(egui::epaint::RectShape::new(
+                                egui::Rect::from_min_size(egui::pos2(x, rect.min.y), Vec2::new(w, 8.0)),
+                                egui::Rounding::ZERO,
+                                C(col),
+                                Stroke::NONE,
+                            ));
+                            x += w;
+                        }
+                        ui.horizontal(|ui| {
+                            for (lab, val) in [
+                                ("Experts", g.vram_parts[0]),
+                                ("KV", g.vram_parts[1]),
+                                ("Other", g.vram_parts[2]),
+                                ("Free", total - g.mem_used),
+                            ] {
+                                ui.vertical(|ui| {
+                                    ui.colored_label(C(palette::FG3), lab);
+                                    ui.colored_label(C(palette::FG2), format!("{:.1}", val));
+                                });
+                                ui.add_space(40.0);
+                            }
+                        });
+                        ui.add_space(6.0);
+                        ui.horizontal(|ui| {
+                            foot(ui, "SM clock", &format!("{:.0} MHz", g.sm_clock));
+                            ui.add_space(28.0);
+                            foot(ui, "Memory clock", &format!("{:.0} MHz", g.mem_clock));
+                            ui.add_space(28.0);
+                            foot(ui, "PCIe link", &g.pcie);
+                            ui.add_space(28.0);
+                            foot(ui, "Traffic in", &format!("{:.0} MB/s", g.rx));
+                            ui.add_space(28.0);
+                            foot(ui, "Traffic out", &format!("{:.0} MB/s", g.tx));
+                        });
+                        ui.horizontal(|ui| {
+                            foot(ui, "Experts held", &format!("{:.0}", g.expert_slots));
+                            ui.add_space(28.0);
+                            foot(ui, "Throttling", if g.throttle.is_empty() { "None" } else { &g.throttle });
+                        });
+                    } else {
+                        ui.colored_label(C(palette::FG3), "No GPU readings.");
+                    }
+                });
+                ui.add_space(56.0);
+                // --- system column ---
+                ui.vertical(|ui| {
+                    ui.set_width(340.0);
+                    ui.horizontal(|ui| {
+                        ui.colored_label(C(palette::FG2), &v.cpu_name);
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            ui.colored_label(C(palette::FG3), format!("{:.0}%", v.cpu_pct));
+                        });
+                    });
+                    ui.add_space(6.0);
+                    ui.horizontal(|ui| {
+                        ui.colored_label(C(palette::FG3), "RAM");
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            ui.colored_label(C(palette::FG2), format!("{}/{} GiB", gib(v.ram_used), gib(v.ram_total)));
+                        });
+                    });
+                    let (rect, _) = ui.allocate_exact_size(Vec2::new(340.0, 8.0), egui::Sense::hover());
+                    ui.painter().add(egui::epaint::RectShape::new(rect, egui::Rounding::ZERO, C(palette::BASALT_800), Stroke::NONE));
+                    let w = rect.width() * (v.ram_used / v.ram_total).min(1.0) as f32;
+                    ui.painter().add(egui::epaint::RectShape::new(
+                        egui::Rect::from_min_size(rect.min, Vec2::new(w, 8.0)),
+                        egui::Rounding::ZERO,
+                        C(palette::FG2),
+                        Stroke::NONE,
+                    ));
+                    ui.horizontal(|ui| {
+                        foot(ui, "Experts", &gib(v.ram_parts[0]));
+                        ui.add_space(30.0);
+                        foot(ui, "Other", &gib(v.ram_parts[1]));
+                        ui.add_space(30.0);
+                        foot(ui, "Available", &gib((v.ram_total - v.ram_used).max(0.0)));
+                    });
+                    ui.add_space(4.0);
+                    ui.horizontal(|ui| {
+                        ui.colored_label(C(palette::FG3), "Read");
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            ui.colored_label(C(palette::FG2), format!("{:.1} MB/s", v.disk_read_mb));
+                        });
+                    });
+                    let hi = tail60(&v.disk_hist).iter().cloned().fold(10.0f64, f64::max);
+                    spark(ui, tail60(&v.disk_hist), C(palette::FG2), 22.0);
+                    ui.horizontal(|ui| {
+                        foot(ui, "Page cache", &format!("{:.1} GiB", gib(v.ram_parts[2])));
+                        ui.add_space(24.0);
+                        foot(ui, "Experts in VRAM", &format!("{:.0}", v.experts_vram));
+                    });
+                    ui.horizontal(|ui| {
+                        ui.colored_label(C(palette::FG3), format!("of {:.0}", v.experts_total));
+                    });
+                    ui.add_space(4.0);
+                    ui.horizontal(|ui| {
+                        foot(ui, "Uptime", &format!("{:.1} h", v.uptime_s / 3600.0));
+                        ui.add_space(24.0);
+                        foot(ui, "Driver", &format!("{} CUDA {}", v.driver, v.cuda));
+                    });
+                    ui.horizontal(|ui| {
+                        foot(ui, "Basalt", &v.version);
+                    });
+                });
+            });
+        });
+
+        // --- report mode: measure and quit ---
+        if self.report {
+            if let Some(f) = self.first_frame {
+                if f.elapsed() > Duration::from_millis(2200) {
+                    let mut sys = sysinfo::System::new_all();
+                    sys.refresh_all();
+                    let rss = sys
+                        .process(sysinfo::Pid::from_u32(std::process::id()))
+                        .map(|p| p.memory() as f64 / (1 << 20) as f64)
+                        .unwrap_or(0.0);
+                    println!("first_frame_ms: {:.0}", f.elapsed().as_millis());
+                    println!("idle_rss_mib: {:.0}", rss);
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                    self.report = false;
+                }
+            }
+        }
+        if busy || self.seq_seen != 0 {
+            ctx.request_repaint_after(Duration::from_millis(22));
+        }
+    }
+}
+
+fn hero_col(ui: &mut egui::Ui, key: &str, qual: &str, value: &str, unit: &str) {
+    ui.horizontal(|ui| {
+        ui.colored_label(C(palette::FG3), key);
+        ui.colored_label(C(palette::FG3), qual);
+    });
+    ui.horizontal(|ui| {
+        ui.label(RichText::new(value).size(42.0).family(FontFamily::Monospace).color(C(palette::FG)));
+        ui.add_space(6.0);
+        ui.colored_label(C(palette::FG3), unit);
+    });
+}
+
+fn foot(ui: &mut egui::Ui, k: &str, v: &str) {
+    ui.vertical(|ui| {
+        ui.colored_label(C(palette::FG3), k);
+        ui.colored_label(C(palette::FG2), v);
+    });
+}
+
+fn spark_vals(h: &[f64]) -> Vec<f64> {
+    tail60(h).to_vec()
+}
+
+fn metric_row(ui: &mut egui::Ui, name: &str, mid: &str, right: &str, vals: Vec<f64>, col: Color32) {
+    ui.horizontal(|ui| {
+        ui.colored_label(C(palette::FG2), name);
+        ui.colored_label(C(palette::FG3), mid);
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.colored_label(C(palette::FG), right);
+        });
+    });
+    spark(ui, &vals, col, 16.0);
+    ui.add_space(4.0);
+}
+
+fn spark(ui: &mut egui::Ui, vals: &[f64], col: Color32, h: f32) {
+    let w = ui.available_width().min(600.0);
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(w, h), egui::Sense::hover());
+    if vals.len() < 2 {
+        return;
+    }
+    let lo = 0.0;
+    let hi = vals.iter().cloned().fold(1.0f64, f64::max) * 1.1;
+    let n = vals.len() as f32 - 1.0;
+    let pts: Vec<egui::Pos2> = vals
+        .iter()
+        .enumerate()
+        .map(|(i, v)| {
+            egui::pos2(
+                rect.min.x + rect.width() * (i as f32 / n),
+                rect.max.y - rect.height() * (((v - lo) / (hi - lo)).clamp(0.0, 1.0) as f32),
+            )
+        })
+        .collect();
+    ui.painter().add(egui::epaint::PathShape {
+        points: pts,
+        closed: false,
+        fill: Color32::TRANSPARENT,
+        stroke: Stroke::new(1.2, col),
+    });
+}
+
+fn avg(v: &[f64]) -> f64 {
+    if v.is_empty() {
+        0.0
+    } else {
+        v.iter().sum::<f64>() / v.len() as f64
+    }
+}
+fn minv(v: &[f64]) -> f64 {
+    v.iter().cloned().fold(f64::MAX, f64::min).max(0.0)
+}
+fn maxv(v: &[f64]) -> f64 {
+    v.iter().cloned().fold(0.0f64, f64::max)
+}
+fn mm_avg(h: &[f64], cur: f64, unit: &str) -> String {
+    if h.is_empty() {
+        return format!("{:.0}{}", cur, unit);
+    }
+    format!("Min {:.0} · Avg {:.0} {}", minv(h), avg(h), unit)
+}
+
+fn arg(args: &[String], flag: &str) -> Option<String> {
+    args.iter().position(|a| a == flag).and_then(|i| args.get(i + 1).cloned())
+}
+
+fn main() {
+    let args: Vec<String> = std::env::args().collect();
+    let base = arg(&args, "--base").unwrap_or_else(|| "http://127.0.0.1:8080".into());
+    let key_file =
+        arg(&args, "--key-file").unwrap_or_else(|| "/mnt/data/strata/api-key.txt".into());
+    let report = args.iter().any(|a| a == "--report");
+    let key = std::fs::read_to_string(&key_file)
+        .map(|k| k.trim().to_string())
+        .unwrap_or_default();
+    let shared = api::new_shared();
+    {
+        let b = base.clone();
+        let sh = shared.clone();
+        std::thread::spawn(move || api::poll_loop(&b, &key, &sh));
+    }
+    let mut opts = eframe::NativeOptions::default();
+    opts.viewport = egui::ViewportBuilder::default()
+        .with_inner_size([1280.0, 800.0])
+        .with_title("Basalt monitor (rust spike)");
+    let app = App {
+        shared,
+        seq_seen: 0,
+        view: View::empty(),
+        tier: vec![],
+        recent: vec![],
+        routed: vec![],
+        field: heat::HeatField::new(0),
+        field_n: 0,
+        raster: map::Raster::new(),
+        last: None,
+        report,
+        first_frame: None,
+    };
+    eframe::run_native(
+        "basalt-monitor-spike",
+        opts,
+        Box::new(move |cc| {
+            let mut vis = egui::Visuals::dark();
+            vis.window_fill = C(palette::BG);
+            vis.panel_fill = C(palette::BG);
+            vis.extreme_bg_color = C(palette::SURFACE);
+            cc.egui_ctx.set_visuals(vis);
+            Box::new(app)
+        }),
+    )
+    .unwrap();
+}
