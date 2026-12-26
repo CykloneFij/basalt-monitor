@@ -2,6 +2,7 @@
 //! /v1/status, /slots and /metrics on a base tick, Bearer auth,
 //! stdlib-style blocking ureq on its own thread.
 use serde_json::Value;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -23,7 +24,10 @@ pub fn new_shared() -> Shared {
     }))
 }
 
-pub fn poll_loop(base: &str, key: &str, shared: &Shared) {
+/// The engine poller.  `stop` lets the connect dialog retire this loop
+/// when a new pair takes over: the flag is checked before each write, so
+/// a dying loop never paints stale data over the fresh one's.
+pub fn poll_loop(base: &str, key: &str, shared: &Shared, stop: &AtomicBool) {
     // product pace (client.py): base tick 500 ms cold, fast tick 100 ms while
     // hot (data in hand, link healthy); one full collect every 5th fast tick.
     const BASE_MS: u64 = 500;
@@ -38,6 +42,9 @@ pub fn poll_loop(base: &str, key: &str, shared: &Shared) {
     let mut has_data = false;
     let mut healthy = false;
     loop {
+        if stop.load(Ordering::Relaxed) {
+            return;
+        }
         tick += 1;
         let hot = has_data && healthy;
         let full = !hot || tick % EVERY == 0;
@@ -80,6 +87,9 @@ pub fn poll_loop(base: &str, key: &str, shared: &Shared) {
         };
         match got {
             Some((status, slots, metrics)) => {
+                if stop.load(Ordering::Relaxed) {
+                    return; // replaced mid-fetch: drop the stale write
+                }
                 healthy = true;
                 has_data = true;
                 seq += 1;
@@ -96,6 +106,12 @@ pub fn poll_loop(base: &str, key: &str, shared: &Shared) {
             }
             None => healthy = false,
         }
-        std::thread::sleep(Duration::from_millis(if hot { FAST_MS } else { BASE_MS }));
+        // sleep in slices so a stop flag lands within ~50 ms
+        let total = if hot { FAST_MS } else { BASE_MS };
+        let mut slept = 0u64;
+        while slept < total && !stop.load(Ordering::Relaxed) {
+            std::thread::sleep(Duration::from_millis(50));
+            slept += 50;
+        }
     }
 }

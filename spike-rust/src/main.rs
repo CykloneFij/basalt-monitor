@@ -3,6 +3,7 @@
 //! here to measure build/packaging/size/RAM, not to replace it.
 // Windows ships without a console window; --report lands beside the exe
 #![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
+mod agent;
 mod api;
 mod fmts;
 mod heat;
@@ -13,6 +14,8 @@ mod views;
 
 use eframe::egui::{self, Color32, FontFamily, RichText, Stroke, Vec2};
 use serde_json::Value;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 fn C(s: &str) -> Color32 {
@@ -184,6 +187,23 @@ struct App {
     first_frame: Option<Instant>,
     tab: usize,
     base: String,
+    key: String,
+    // the OpenCode mirror (product opencode.py parity): state for the
+    // header row, the configured pair, and the stop flags that let the
+    // connect dialog swap both pollers underneath
+    agent: agent::Shared,
+    agent_url: String,
+    agent_pass: String,
+    poll_stop: Arc<AtomicBool>,
+    agent_stop: Arc<AtomicBool>,
+    // the product's Connect dialog, opened by the Server pill
+    connect_open: bool,
+    f_url: String,
+    f_key: String,
+    show_key: bool,
+    f_agent_url: String,
+    f_agent_pass: String,
+    connect_err: String,
     data: model::Data,
     figs: std::collections::HashMap<i64, model::SlotFig>,
     req_recent: usize,
@@ -605,7 +625,19 @@ impl eframe::App for App {
                         );
                     }
                     if resp.clicked {
-                        self.tab = idx;
+                        // the product's fifth pill opens the connect
+                        // dialog, not a view (2026-12-26 parity)
+                        if idx == 4 {
+                            self.f_url = self.base.clone();
+                            self.f_key = self.key.clone();
+                            self.f_agent_url = self.agent_url.clone();
+                            self.f_agent_pass = self.agent_pass.clone();
+                            self.show_key = false;
+                            self.connect_err.clear();
+                            self.connect_open = true;
+                        } else {
+                            self.tab = idx;
+                        }
                     }
                     if hovered {
                         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
@@ -641,16 +673,22 @@ impl eframe::App for App {
                         ),
                     );
                 });
-                if self.tab != 3 {
-                    // the four non-Hardware views, ported from the product
-                    let now = fmts::now();
-                    match self.tab {
-                        0 => views::requests(ui, &self.data, self.req_recent, now),
-                        1 => views::stats(ui, &self.data),
-                        2 => views::slots(ui, &self.data, &self.figs, now),
-                        _ => views::server(ui, &self.data, &self.base, &v.version),
-                    }
-                    return;
+                // the product's mirror row (format B, 2026-12-23): program
+                // and state only; hidden until a configured service answers
+                let agent_busy = *self.agent.lock().unwrap();
+                if let Some(busy) = agent_busy {
+                    ui.horizontal(|ui| {
+                        ui.label(
+                            RichText::new("opencode").strong().color(C(palette::FG)),
+                        );
+                        ui.colored_label(C(palette::FG3), "  ·  ");
+                        let (word, col) = if busy {
+                            ("working", palette::OK)
+                        } else {
+                            ("idle", palette::FG2)
+                        };
+                        ui.colored_label(C(col), word);
+                    });
                 }
 
                 // --- hero row: three columns.  The map column is tallest and
@@ -798,6 +836,20 @@ impl eframe::App for App {
                     },
                 );
                 ui.add_space(14.0);
+
+                // the four non-Hardware views, ported from the product:
+                // they sit under the hero now, like the product's root
+                // (status → hero → views), 2026-12-26
+                if self.tab != 3 {
+                    let now = fmts::now();
+                    match self.tab {
+                        0 => views::requests(ui, &self.data, self.req_recent, now),
+                        1 => views::stats(ui, &self.data),
+                        2 => views::slots(ui, &self.data, &self.figs, now),
+                        _ => {}
+                    }
+                    return;
+                }
 
                 // --- hardware body: gpu left, system column right ---
                 ui.horizontal(|ui| {
@@ -1086,6 +1138,110 @@ impl eframe::App for App {
             });
         });
 
+        // The product's Connect dialog, opened by the Server pill: url +
+        // key, dialled before the pair is kept, so a typo never becomes
+        // the saved connection.  The optional OpenCode mirror pair rides
+        // along — entered by hand here as on the phone; the product's
+        // service-file discovery stays a desktop-only convenience.
+        if self.connect_open {
+            let mut do_connect = false;
+            let mut cancelled = false;
+            let mut win_open = true;
+            egui::Window::new("Connect")
+                .open(&mut win_open)
+                .collapsible(false)
+                .resizable(false)
+                .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+                .default_width(460.0)
+                .show(ctx, |ui| {
+                    ui.label("Server url");
+                    ui.add_sized(
+                        [ui.available_width(), 0.0],
+                        egui::TextEdit::singleline(&mut self.f_url),
+                    );
+                    ui.add_space(6.0);
+                    ui.label("API key");
+                    if self.show_key {
+                        ui.add_sized(
+                            [ui.available_width(), 0.0],
+                            egui::TextEdit::singleline(&mut self.f_key),
+                        );
+                    } else {
+                        ui.add_sized(
+                            [ui.available_width(), 0.0],
+                            egui::TextEdit::singleline(&mut self.f_key).password(true),
+                        );
+                    }
+                    ui.checkbox(&mut self.show_key, "show key");
+                    ui.add_space(8.0);
+                    ui.label(
+                        RichText::new("OpenCode mirror (optional)").color(C(palette::FG3)),
+                    );
+                    ui.add_space(2.0);
+                    ui.add_sized(
+                        [ui.available_width(), 0.0],
+                        egui::TextEdit::singleline(&mut self.f_agent_url),
+                    );
+                    ui.add_sized(
+                        [ui.available_width(), 0.0],
+                        egui::TextEdit::singleline(&mut self.f_agent_pass).password(true),
+                    );
+                    if !self.connect_err.is_empty() {
+                        ui.colored_label(C(palette::ERR), &self.connect_err);
+                    }
+                    ui.add_space(8.0);
+                    ui.horizontal(|ui| {
+                        if ui
+                            .add(egui::Button::new("Connect").fill(C(palette::ACCENT)))
+                            .clicked()
+                        {
+                            do_connect = true;
+                        }
+                        if ui.button("Cancel").clicked() {
+                            cancelled = true;
+                        }
+                    });
+                });
+            if !win_open || cancelled {
+                self.connect_open = false;
+            }
+            if do_connect {
+                let url = self.f_url.trim().to_string();
+                let key = self.f_key.trim().to_string();
+                let a_url = self.f_agent_url.trim().to_string();
+                let a_pass = self.f_agent_pass.trim().to_string();
+                if url.is_empty() || key.is_empty() {
+                    self.connect_err = "Enter the server url and the API key.".into();
+                } else if a_url.is_empty() != a_pass.is_empty() {
+                    self.connect_err = "Mirror needs both the URL and the password".into();
+                } else {
+                    // the product dials /v1/status before keeping the pair
+                    let dial = ureq::AgentBuilder::new()
+                        .timeout(Duration::from_secs(3))
+                        .build()
+                        .get(&format!("{}/v1/status", url))
+                        .set("Authorization", &format!("Bearer {}", key))
+                        .call();
+                    match dial {
+                        Ok(_) => {
+                            save_conf(&url, &key);
+                            save_agent(&a_url, &a_pass);
+                            self.base = url;
+                            self.key = key;
+                            self.agent_url = a_url;
+                            self.agent_pass = a_pass;
+                            self.restart_pollers();
+                            self.connect_err.clear();
+                            self.connect_open = false;
+                        }
+                        Err(e) => {
+                            self.connect_err = format!("Engine not reachable: {}", e);
+                        }
+                    }
+                }
+            }
+        }
+
         // --- report mode: measure and quit ---
         if self.report {
             if let Some(f) = self.first_frame {
@@ -1117,6 +1273,36 @@ impl eframe::App for App {
         }
         if busy || self.seq_seen != 0 {
             ctx.request_repaint_after(Duration::from_millis(22));
+        } else if !self.agent_url.is_empty() {
+            // engine dark but the mirror configured: keep the mirror
+            // row's state changes on screen
+            ctx.request_repaint_after(Duration::from_millis(1000));
+        }
+    }
+}
+
+impl App {
+    /// Swap both pollers onto the pair the dialog just kept: retire the
+    /// running loops by flag, then start fresh ones.  The mirror loop
+    /// only runs when a pair is configured.
+    fn restart_pollers(&mut self) {
+        self.poll_stop.store(true, Ordering::Relaxed);
+        self.poll_stop = Arc::new(AtomicBool::new(false));
+        {
+            let stop = self.poll_stop.clone();
+            let (base, key) = (self.base.clone(), self.key.clone());
+            let shared = self.shared.clone();
+            std::thread::spawn(move || api::poll_loop(&base, &key, &shared, &stop));
+        }
+        self.agent_stop.store(true, Ordering::Relaxed);
+        self.agent_stop = Arc::new(AtomicBool::new(false));
+        if !self.agent_url.is_empty() {
+            let stop = self.agent_stop.clone();
+            let (base, pass) = (self.agent_url.clone(), self.agent_pass.clone());
+            let shared = self.agent.clone();
+            std::thread::spawn(move || agent::poll_loop(&base, &pass, &shared, &stop));
+        } else {
+            *self.agent.lock().unwrap() = None;
         }
     }
 }
@@ -1422,26 +1608,83 @@ fn arg(args: &[String], flag: &str) -> Option<String> {
         .and_then(|i| args.get(i + 1).cloned())
 }
 
-/// The product's connection conf — {"url", "key"} under the config dir,
-/// same expansion the product uses (XDG_CONFIG_HOME or ~/.config; on
-/// Windows ~ is USERPROFILE).  Lets the spike dial whatever the product
-/// on this device is configured for, zero-config.
-fn product_conf() -> (String, String) {
+/// The config dir the product keeps its connection in: basalt-monitor/
+/// under XDG_CONFIG_HOME or ~/.config (on Windows ~ is USERPROFILE).
+fn config_dir() -> std::path::PathBuf {
     let home = || {
         std::env::var_os("HOME")
             .or_else(|| std::env::var_os("USERPROFILE"))
             .map(std::path::PathBuf::from)
     };
-    let dir = std::env::var_os("XDG_CONFIG_HOME")
+    std::env::var_os("XDG_CONFIG_HOME")
         .map(std::path::PathBuf::from)
         .or_else(|| home().map(|h| h.join(".config")))
-        .unwrap_or_default();
-    let data = std::fs::read_to_string(dir.join("basalt-monitor").join("config.json"))
+        .unwrap_or_default()
+        .join("basalt-monitor")
+}
+
+/// The product's connection conf — {"url", "key"} — same expansion the
+/// product uses.  Lets the spike dial whatever the product on this
+/// device is configured for, zero-config.
+fn product_conf() -> (String, String) {
+    let data = std::fs::read_to_string(config_dir().join("config.json"))
         .ok()
         .and_then(|s| serde_json::from_str::<Value>(&s).ok());
     let field = |d: &Value, k: &str| d.get(k).and_then(|v| v.as_str()).unwrap_or("").to_string();
     match &data {
         Some(d) => (field(d, "url"), field(d, "key")),
+        None => (String::new(), String::new()),
+    }
+}
+
+/// conf.py save's shape: atomic tmp + rename, mode 0600, never raises.
+fn save_conf(url: &str, key: &str) {
+    let dir = config_dir();
+    let _ = std::fs::create_dir_all(&dir);
+    let tmp = dir.join(format!("config.json.{}.tmp", std::process::id()));
+    let body = serde_json::json!({ "url": url, "key": key }).to_string();
+    if std::fs::write(&tmp, body).is_ok() {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(
+                &tmp,
+                std::fs::Permissions::from_mode(0o600),
+            );
+        }
+        let _ = std::fs::rename(&tmp, dir.join("config.json"));
+    }
+}
+
+/// The mirror pair lives beside the product conf, not inside it: the
+/// product's save rewrites config.json with {url, key} only, so a shared
+/// file would get clobbered.  An empty pair removes the file — the
+/// mirror switches off.
+fn save_agent(url: &str, password: &str) {
+    let path = config_dir().join("agent.json");
+    if url.is_empty() {
+        let _ = std::fs::remove_file(path);
+        return;
+    }
+    let _ = std::fs::create_dir_all(config_dir());
+    let body = serde_json::json!({ "url": url, "password": password }).to_string();
+    let _ = std::fs::write(&path, body);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
+    }
+}
+
+fn load_agent() -> (String, String) {
+    let data = std::fs::read_to_string(config_dir().join("agent.json"))
+        .ok()
+        .and_then(|s| serde_json::from_str::<Value>(&s).ok());
+    match data {
+        Some(d) => (
+            d.get("url").and_then(|v| v.as_str()).unwrap_or("").to_string(),
+            d.get("password").and_then(|v| v.as_str()).unwrap_or("").to_string(),
+        ),
         None => (String::new(), String::new()),
     }
 }
@@ -1466,11 +1709,24 @@ fn main() {
             .map(|k| k.trim().to_string())
             .unwrap_or_default(),
     };
+    let (a_url, a_pass) = load_agent();
     let shared = api::new_shared();
+    let agent_shared = agent::new_shared();
+    let poll_stop = Arc::new(AtomicBool::new(false));
+    let agent_stop = Arc::new(AtomicBool::new(false));
     {
         let b = base.clone();
+        let k = key.clone();
         let sh = shared.clone();
-        std::thread::spawn(move || api::poll_loop(&b, &key, &sh));
+        let st = poll_stop.clone();
+        std::thread::spawn(move || api::poll_loop(&b, &k, &sh, &st));
+    }
+    if !a_url.is_empty() {
+        let b = a_url.clone();
+        let p = a_pass.clone();
+        let sh = agent_shared.clone();
+        let st = agent_stop.clone();
+        std::thread::spawn(move || agent::poll_loop(&b, &p, &sh, &st));
     }
     let mut opts = eframe::NativeOptions::default();
     opts.viewport = egui::ViewportBuilder::default()
@@ -1491,6 +1747,19 @@ fn main() {
         first_frame: None,
         tab: 3, // start on Hardware, the spike's first view
         base,
+        key,
+        agent: agent_shared,
+        agent_url: a_url,
+        agent_pass: a_pass,
+        poll_stop,
+        agent_stop,
+        connect_open: false,
+        f_url: String::new(),
+        f_key: String::new(),
+        show_key: false,
+        f_agent_url: String::new(),
+        f_agent_pass: String::new(),
+        connect_err: String::new(),
         data: model::Data::default(),
         figs: std::collections::HashMap::new(),
         req_recent: 5,
