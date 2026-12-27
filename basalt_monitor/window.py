@@ -322,7 +322,10 @@ def _dark_caption(win):
         from ctypes import wintypes
         u32 = ctypes.windll.user32
         dwm = ctypes.windll.dwmapi
-        pid = u32.GetCurrentProcessId()
+        # GetCurrentProcessId is kernel32's, not user32's — asking
+        # user32 raised AttributeError and silently killed this whole
+        # path since lap 1 (laptop log, 2026-12-27).
+        pid = ctypes.windll.kernel32.GetCurrentProcessId()
         proc = ctypes.WINFUNCTYPE(ctypes.c_bool, wintypes.HWND, wintypes.LPARAM)
         hits = []
 
@@ -410,7 +413,7 @@ def _win_hwnd(win):
         import ctypes
         from ctypes import wintypes
         u32 = ctypes.windll.user32
-        pid = u32.GetCurrentProcessId()
+        pid = ctypes.windll.kernel32.GetCurrentProcessId()
         proc = ctypes.WINFUNCTYPE(ctypes.c_bool, wintypes.HWND, wintypes.LPARAM)
         hits = []
 
