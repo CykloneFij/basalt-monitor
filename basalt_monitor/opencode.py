@@ -1,8 +1,10 @@
 """OpenCode service mirror — Basic-auth client + a slow state poller.
 
-Discovery: ~/.config/opencode/service.json ({hostname, port, password});
-the username is fixed to "opencode" (measured 2026-12-23: anything else
-401s).  Liveness = time.busy > time.idle.  Without the file, or while the
+A configured mirror pair (the connect dialog's fields → the device
+conf) wins; without one, discovery reads
+~/.config/opencode/service.json ({hostname, port, password}).  The
+username is fixed to "opencode" (measured 2026-12-23: anything else
+401s).  Liveness = time.busy > time.idle.  With neither, or while the
 service stays unreachable, the poller emits None — the header simply
 loses its agent segment.
 """
@@ -93,13 +95,16 @@ class AgentPoller:
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
 
-    def start(self):
+    def start(self, pair=None):
+        """(base_url, password) pair wins; without one (or with a half
+        pair), fall back to service.json discovery."""
         if self._thread is not None:
             return                  # already running
-        found = discover()
-        if found is None:
+        if not pair or not pair[0] or not pair[1]:
+            pair = discover()
+        if pair is None:
             return                  # no service on this box: stay hidden
-        base, password = found
+        base, password = pair
         self.client = OpenCodeClient(base, password)
         self._stop = threading.Event()
         self._thread = threading.Thread(target=self._run, daemon=True,
@@ -110,6 +115,7 @@ class AgentPoller:
         self._stop.set()
         if self._thread is not None:
             self._thread.join(timeout=2.0)
+            self._thread = None     # a re-connect may start() again
 
     def _run(self):
         last = False                # anything emitted counts as a change

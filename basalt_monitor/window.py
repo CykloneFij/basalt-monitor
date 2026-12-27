@@ -225,10 +225,15 @@ button.vtab.on .vt-lab {{ color: {P.FG}; }}
 .vt-count.hot {{ color: {P.ACCENT}; }}
 
 /* --- theme-drawn widgets pinned to the palette (connect dialog) --- */
+/* the spike lap's treatment (67a522b/70e0689, 2026-12-26): a raised
+   fill + grey frame read as fields on the near-black window; the
+   SURFACE fill + dim LINE frame read as bare window.  min-height is
+   content-box (gtk 4.24 gtksizerequest.c): 20 + 12 padding + 2 border
+   = the spike's fixed 34 px field. */
 entry {{
-  background-color: {P.SURFACE}; color: {P.FG};
-  border: 1px solid {P.LINE}; border-radius: 8px;
-  box-shadow: none; padding: 6px 10px;
+  background-color: {P.RAISED}; color: {P.FG};
+  border: 1px solid {P.GREY_50}; border-radius: 8px;
+  box-shadow: none; padding: 6px 10px; min-height: 20px;
 }}
 entry:focus-within {{ border-color: {P.ACCENT}; }}
 button {{
@@ -249,6 +254,27 @@ check:checked {{ background-color: {P.ACCENT}; border-color: {P.ACCENT}; }}
 
 # webui tab labels (i18n-en.js "tabs.*"); counts ride alongside, webui-style
 TAB_LABELS = ("Requests", "Stats", "Slots", "Hardware")
+
+
+def _bgr(hex_color: str) -> int:
+    """COLORREF for a #RRGGBB palette colour — DWM wants BGR order."""
+    h = hex_color.lstrip("#")
+    r, g, b = (int(h[i:i + 2], 16) for i in (0, 2, 4))
+    return r | (g << 8) | (b << 16)
+
+
+def _caption_log(line: str):
+    """BASALT_CAPTION_DEBUG=1 also writes here: the frozen exe is a
+    windowed build, its stderr goes nowhere a shell can read (the
+    2026-12-27 SSH capture came back empty), so the report needs a
+    file — %TEMP%\\basalt-caption.log."""
+    try:
+        import tempfile
+        path = os.path.join(tempfile.gettempdir(), "basalt-caption.log")
+        with open(path, "a", encoding="utf-8") as f:
+            f.write(line + "\n")
+    except OSError:
+        pass
 
 
 def _dark_caption(win):
@@ -281,32 +307,44 @@ def _dark_caption(win):
 
         u32.EnumWindows(proc(cb), 0)
         if debug:
-            print(f"caption: debug on, hits={len(hits)}", file=sys.stderr)
+            msg = f"caption: '{win.get_title()}' debug on, hits={len(hits)}"
+            print(msg, file=sys.stderr)
+            _caption_log(msg)
+        # All three go in unconditionally: 20 (immediate dark mode) is a
+        # Win11 feature that can succeed as a no-op on Win10-lineage DWM —
+        # an error-only fallback never fires there (laptop, build 26300,
+        # 2026-12-24) — so 35 (caption colour) and 36 (caption text
+        # colour, so the title stays readable under a light system theme)
+        # ride beside it whichever the build honours.  The colours come
+        # from the palette, never hardcoded, so the bar tracks it.
+        bg = ctypes.c_uint(_bgr(P.BG))
+        fg = ctypes.c_uint(_bgr(P.FG))
         for hwnd in hits:
             one = ctypes.c_int(1)
-            # Both attributes go in unconditionally: 20 (immediate dark
-            # mode) is a Win11 feature that can succeed as a no-op on
-            # Win10-lineage DWM — an error-only fallback never fires
-            # there (laptop, Win10 26300, 2026-12-24) — so 35 (caption
-            # colour, BGR) rides beside it whichever the build honours.
             r20 = dwm.DwmSetWindowAttribute(hwnd, 20, ctypes.byref(one),
                                             ctypes.sizeof(one))
-            col = ctypes.c_uint(0x0D0B09)   # BG #090B0D as BGR
-            r35 = dwm.DwmSetWindowAttribute(hwnd, 35, ctypes.byref(col),
-                                            ctypes.sizeof(col))
+            r35 = dwm.DwmSetWindowAttribute(hwnd, 35, ctypes.byref(bg),
+                                            ctypes.sizeof(bg))
+            r36 = dwm.DwmSetWindowAttribute(hwnd, 36, ctypes.byref(fg),
+                                            ctypes.sizeof(fg))
             if debug:
-                print(f"caption: hwnd={hwnd} attr20={r20} attr35={r35}",
-                      file=sys.stderr)
+                msg = (f"caption: hwnd={hwnd} attr20={r20} attr35={r35} "
+                       f"attr36={r36}")
+                print(msg, file=sys.stderr)
+                _caption_log(msg)
     except Exception:
         pass
 
 
 def _caption_hook(win):
-    """Dark caption now, and once more shortly after: at realize the
+    """Dark caption now, and twice more shortly after: at realize the
     Win32 window may not be enumerable yet (the dialog's bar stayed
-    light on the 2026-12-24 laptop)."""
+    light on the 2026-12-24 laptop), and a slow first paint can leave
+    DWM's default standing (2026-12-27: a light bar was reported, cause
+    undetermined — the retries plus the debug log settle it)."""
     _dark_caption(win)
     GLib.timeout_add(400, lambda: _dark_caption(win))
+    GLib.timeout_add(1500, lambda: _dark_caption(win))
 
 
 def _win_hwnd(win):
@@ -464,6 +502,7 @@ class ConnectDialog(Gtk.Dialog):
         self._win = win
         self._first = first
         self.set_default_size(460, -1)
+        self.set_icon_name("basalt-monitor")   # the main window's icon
         self.connect("realize", lambda *_: _caption_hook(self))
 
         box = self.get_content_area()
@@ -492,6 +531,19 @@ class ConnectDialog(Gtk.Dialog):
                      lambda b: self._key.set_visibility(b.get_active()))
         box.append(show)
 
+        # the spike's optional mirror pair (70e0689): same fields, same
+        # both-or-neither rule, the pass hidden like the API key's
+        mirror = Gtk.Label(xalign=0, label="OpenCode mirror (optional)")
+        mirror.add_css_class("dim")
+        box.append(mirror)
+        self._agent_url = Gtk.Entry()
+        self._agent_url.set_text(win.agent_url)
+        box.append(self._agent_url)
+        self._agent_pass = Gtk.Entry()
+        self._agent_pass.set_text(win.agent_pass)
+        self._agent_pass.set_visibility(False)
+        box.append(self._agent_pass)
+
         self._err = Gtk.Label(xalign=0, wrap=True)
         self._err.add_css_class("err")
         self._err.set_visible(False)
@@ -519,16 +571,21 @@ class ConnectDialog(Gtk.Dialog):
             return
         url = self._url.get_text().strip()
         key = self._key.get_text().strip()
+        a_url = self._agent_url.get_text().strip()
+        a_pass = self._agent_pass.get_text().strip()
         if not url or not key:
             self._fail("Enter the server url and the API key.")
+            return
+        if bool(a_url) != bool(a_pass):
+            self._fail("Mirror needs both the URL and the password.")
             return
         try:
             BasaltClient(url, key).get("/v1/status")
         except BasaltError as e:
             self._fail(f"Engine not reachable: {e}")
             return
-        conf.save(url, key)
-        self._win._connected(url, key)
+        conf.save(url, key, a_url, a_pass)
+        self._win._connected(url, key, a_url, a_pass)
         self._close(dlg)
 
     def _close(self, dlg):
@@ -543,7 +600,8 @@ class ConnectDialog(Gtk.Dialog):
 
 
 class MonitorWindow(Gtk.ApplicationWindow):
-    def __init__(self, app: Gtk.Application, url: str, key: str):
+    def __init__(self, app: Gtk.Application, url: str, key: str,
+                 agent_url: str = "", agent_pass: str = ""):
         super().__init__(application=app, title="Basalt monitor")
         self.set_default_size(1100, 1000)
         self.set_icon_name("basalt-monitor")
@@ -581,6 +639,7 @@ class MonitorWindow(Gtk.ApplicationWindow):
         root.append(self.tabs)
 
         self.conn_url, self.conn_key = url, key
+        self.agent_url, self.agent_pass = agent_url, agent_pass
         self.poller: Poller | None = None
         self._dlg: ConnectDialog | None = None
         # offline last-stats cache (M12): replay once per run, save throttled
@@ -633,13 +692,17 @@ class MonitorWindow(Gtk.ApplicationWindow):
         p.grid_on = self._grid
         return p
 
-    def _connected(self, url: str, key: str):
+    def _connected(self, url: str, key: str,
+                   agent_url: str = "", agent_pass: str = ""):
         """The dialog's Connect succeeded: keep the pair, (re)start polling."""
         self.conn_url, self.conn_key = url, key
+        self.agent_url, self.agent_pass = agent_url, agent_pass
         if self.poller is not None:
             self.poller.stop()
         self.poller = self._new_poller()
         self.poller.start()
+        self.agent.stop()
+        self.agent.start((agent_url, agent_pass))
         self.banner.set_visible(False)
 
     def _open_connect(self):
@@ -769,7 +832,7 @@ class MonitorWindow(Gtk.ApplicationWindow):
 
     def present(self):
         super().present()
-        self.agent.start()
+        self.agent.start((self.agent_url, self.agent_pass))
         if self.poller is not None:
             self.poller.start()
         elif self._dlg is None:
@@ -797,7 +860,7 @@ def load_css(provider, css: str) -> None:
     raise TypeError("load_from_data accepted no (data[, length]) shape")
 
 
-def run_app(url: str, key: str) -> int:
+def run_app(url: str, key: str, agent_url: str = "", agent_pass: str = "") -> int:
     app = Gtk.Application(application_id=APP_ID)
     provider = Gtk.CssProvider()
     load_css(provider, CSS)
@@ -806,7 +869,7 @@ def run_app(url: str, key: str) -> int:
     def on_activate(a):
         nonlocal win
         if win is None:
-            win = MonitorWindow(a, url, key)
+            win = MonitorWindow(a, url, key, agent_url, agent_pass)
             Gtk.StyleContext.add_provider_for_display(
                 win.get_display(), provider,
                 Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)

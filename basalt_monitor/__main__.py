@@ -42,12 +42,13 @@ def probe(base: str, key: str) -> int:
     return 0
 
 
-def resolve(a) -> tuple[str, str]:
-    """CLI beats the saved conf; empty strings mean "not configured"."""
+def resolve(a) -> tuple[str, str, str, str]:
+    """CLI beats the saved conf; empty strings mean "not configured".
+    The mirror pair has no CLI override — it rides the conf."""
     saved = conf.load()
     url = a.url or saved["url"]
     key = read_key(a.key_file) if a.key_file else saved["key"]
-    return url, key
+    return url, key, saved["agent_url"], saved["agent_pass"]
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -136,14 +137,14 @@ def main(argv: list[str] | None = None) -> int:
         print(f"smoke ok: app + window ran and quit cleanly "
               f"(rc={rc}, converter {seen[0]})")
         return 0
-    url, key = resolve(a)
+    url, key, a_url, a_pass = resolve(a)
     if a.probe:
         if not url or not key:
             sys.exit("basalt-monitor: no connection configured — pass "
                      "--url and --key-file, or connect in the GUI first")
         return probe(url, key)
     from .window import run_app
-    return run_app(url, key)
+    return run_app(url, key, a_url, a_pass)
 
 
 if __name__ == "__main__":

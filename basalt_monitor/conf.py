@@ -16,16 +16,18 @@ from . import config
 
 
 def load() -> dict:
-    """{"url": str, "key": str} — empty strings where nothing is stored."""
+    """{"url", "key", "agent_url", "agent_pass"} — empty strings where
+    nothing is stored.  A conf written before the mirror fields existed
+    simply loads "" for them."""
     try:
         with open(config.CONF_FILE, encoding="utf-8") as f:
             data = json.load(f)
     except (OSError, ValueError):
         data = None
     if not isinstance(data, dict):
-        return {"url": "", "key": ""}
+        return {"url": "", "key": "", "agent_url": "", "agent_pass": ""}
     out = {}
-    for k in ("url", "key"):
+    for k in ("url", "key", "agent_url", "agent_pass"):
         v = data.get(k)
         out[k] = v if isinstance(v, str) else ""
     return out
@@ -36,13 +38,15 @@ def usable(c: dict) -> bool:
     return bool(c.get("url")) and bool(c.get("key"))
 
 
-def save(url: str, key: str):
-    """Write the pair, mode 0600; atomic, never raises."""
+def save(url: str, key: str, agent_url: str = "", agent_pass: str = ""):
+    """Write the pair (+ the optional mirror pair), mode 0600; atomic,
+    never raises."""
     try:
         os.makedirs(os.path.dirname(config.CONF_FILE), exist_ok=True)
         tmp = f"{config.CONF_FILE}.{os.getpid()}.tmp"
         with open(tmp, "w", encoding="utf-8") as f:
-            json.dump({"url": url, "key": key}, f)
+            json.dump({"url": url, "key": key,
+                       "agent_url": agent_url, "agent_pass": agent_pass}, f)
         os.chmod(tmp, 0o600)
         os.replace(tmp, config.CONF_FILE)
     except OSError:
