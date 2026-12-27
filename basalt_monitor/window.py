@@ -14,6 +14,7 @@ from gi.repository import Gdk, Gio, GLib, Gtk  # noqa: E402
 import os
 import sys
 import time
+import traceback
 
 from . import conf
 from . import laststate
@@ -368,10 +369,14 @@ def _dark_caption(win):
             if debug:
                 msg = (f"caption: hwnd={hwnd} attr20={r20} attr35={r35} "
                        f"attr36={r36}")
-                print(msg, file=sys.stderr)
                 _caption_log(msg)
+                try:
+                    print(msg, file=sys.stderr)
+                except Exception:
+                    pass
     except Exception:
-        pass
+        if debug:
+            _caption_log("caption: FAILED " + traceback.format_exc())
 
 
 def _caption_hook(win):
@@ -386,7 +391,11 @@ def _caption_hook(win):
     # position) found no window, so position was never saved.
     # Re-setting here pushes it: RUN_FIRST runs the window's realize
     # vfunc (surface created, realized=TRUE) before this handler.
-    win.set_title(win.get_title())
+    _geo_log(f"hook: enter '{win.get_title()}'")
+    try:
+        win.set_title(win.get_title())
+    except Exception:
+        _geo_log("hook: set_title FAILED " + traceback.format_exc())
     _dark_caption(win)
     GLib.timeout_add(400, lambda: _dark_caption(win))
     GLib.timeout_add(1500, lambda: _dark_caption(win))
@@ -419,8 +428,31 @@ def _win_hwnd(win):
             return True
 
         u32.EnumWindows(proc(cb), 0)
+        _geo_log(f"win_hwnd: '{win.get_title()}' hits={len(hits)}")
+        if not hits and os.environ.get("BASALT_CAPTION_DEBUG"):
+            # Nothing matched — what does this process actually own?
+            dump = []
+
+            def cb2(h, _l):
+                p = wintypes.DWORD()
+                u32.GetWindowThreadProcessId(h, ctypes.byref(p))
+                if p.value == pid:
+                    n = u32.GetWindowTextLengthW(h)
+                    b = ctypes.create_unicode_buffer(n + 1)
+                    if n:
+                        u32.GetWindowTextW(h, b, n + 1)
+                    dump.append((bool(u32.IsWindowVisible(h)), b.value))
+                return True
+
+            try:
+                u32.EnumWindows(proc(cb2), 0)
+                _geo_log(f"win_hwnd: pid windows {dump}")
+            except Exception:
+                _geo_log("win_hwnd: dump failed "
+                         + traceback.format_exc())
         return hits[0] if hits else None
     except Exception:
+        _geo_log("win_hwnd FAILED " + traceback.format_exc())
         return None
 
 
@@ -436,6 +468,7 @@ def _win_rect(win):
         from ctypes import wintypes
         u32 = ctypes.windll.user32
         if u32.IsZoomed(hwnd):
+            _geo_log("win_rect: zoomed")
             return None
 
         class RECT(ctypes.Structure):
@@ -444,9 +477,13 @@ def _win_rect(win):
 
         r = RECT()
         if not u32.GetWindowRect(hwnd, ctypes.byref(r)):
+            _geo_log("win_rect: GetWindowRect failed")
             return None
+        _geo_log(f"win_rect: hwnd={hwnd} rect=({r.left},{r.top},"
+                 f"{r.right},{r.bottom})")
         return (r.left, r.top)
     except Exception:
+        _geo_log("win_rect FAILED " + traceback.format_exc())
         return None
 
 
@@ -460,9 +497,12 @@ def _win_place(win, x, y):
         import ctypes
         u32 = ctypes.windll.user32
         # SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE
-        return bool(u32.SetWindowPos(hwnd, 0, x, y, 0, 0,
-                                     0x0001 | 0x0004 | 0x0010))
+        ok = bool(u32.SetWindowPos(hwnd, 0, x, y, 0, 0,
+                                   0x0001 | 0x0004 | 0x0010))
+        _geo_log(f"win_place: hwnd={hwnd} xy=({x},{y}) ok={ok}")
+        return ok
     except Exception:
+        _geo_log("win_place FAILED " + traceback.format_exc())
         return False
 
 
