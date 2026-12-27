@@ -250,6 +250,28 @@ check {{
   border-radius: 4px;
 }}
 check:checked {{ background-color: {P.ACCENT}; border-color: {P.ACCENT}; }}
+/* --- the GTK-drawn title bar ---
+   win32 draws its own: gtk_window_realize builds a HeaderBar with
+   .titlebar.default-decoration inside window.csd, and CSD is
+   unconditional there.  The theme is light on win32 (no system
+   colour-scheme backend to read), so the bar gets pinned like every
+   other widget (2026-12-27 laptop: light 46px bar, unreadable title,
+   dark-square caption buttons).  32px = the spike-era caption height.
+   The title text needs no rule: `label {{ color: FG }}` above already
+   reaches it — FG on BG is readable. */
+window.csd headerbar.titlebar {{
+  background-color: {P.BG}; background-image: none;
+  box-shadow: none; border: none;
+  min-height: 32px; padding: 0 6px;
+}}
+window.csd headerbar.titlebar windowcontrols button {{
+  background-color: transparent; background-image: none;
+  border: none; box-shadow: none; color: {P.FG2};
+  min-width: 28px; min-height: 28px; border-radius: 6px;
+}}
+window.csd headerbar.titlebar windowcontrols button:hover {{
+  background-color: {P.LINE}; color: {P.FG};
+}}
 """
 
 # webui tab labels (i18n-en.js "tabs.*"); counts ride alongside, webui-style
@@ -277,9 +299,17 @@ def _caption_log(line: str):
         pass
 
 
+def _geo_log(line: str):
+    """Geometry report — same switch and file as the caption debug."""
+    if os.environ.get("BASALT_CAPTION_DEBUG"):
+        _caption_log(line)
+
+
 def _dark_caption(win):
-    """The caption is Win32's, not CSS's: on win32 ask DWM for a dark one.
-    Best-effort — any failure leaves the native bar exactly as it was."""
+    """Ask DWM for a dark caption — best-effort.  The bar the user sees
+    on win32 is GTK's own CSD (CSS-pinned in this file); these
+    attributes only paint a native frame if the backend ever draws one
+    again.  Any failure leaves the window exactly as it was."""
     if sys.platform != "win32":
         return
     debug = bool(os.environ.get("BASALT_CAPTION_DEBUG"))
@@ -337,11 +367,10 @@ def _dark_caption(win):
 
 
 def _caption_hook(win):
-    """Dark caption now, and twice more shortly after: at realize the
-    Win32 window may not be enumerable yet (the dialog's bar stayed
-    light on the 2026-12-24 laptop), and a slow first paint can leave
-    DWM's default standing (2026-12-27: a light bar was reported, cause
-    undetermined — the retries plus the debug log settle it)."""
+    """DWM caption attributes now, and twice more shortly after: at
+    realize the Win32 window may not be enumerable yet, hence the
+    retries.  (The visible bar on win32 is GTK's CSD, not a DWM
+    caption — see the CSS pin above.)"""
     _dark_caption(win)
     GLib.timeout_add(400, lambda: _dark_caption(win))
     GLib.timeout_add(1500, lambda: _dark_caption(win))
@@ -662,7 +691,7 @@ class MonitorWindow(Gtk.ApplicationWindow):
             self.set_default_size(saved["width"], saved["height"])
         self._geo = (saved["x"], saved["y"])
         self._geo_mid = None
-        if sys.platform == "win32" and (saved["x"] or saved["y"]):
+        if sys.platform == "win32" and saved["pos"]:
             self._geo_mid = self.connect("map", self._on_first_map)
         if url and key:
             self.poller = self._new_poller()   # a seeded pair dials at once
@@ -754,7 +783,9 @@ class MonitorWindow(Gtk.ApplicationWindow):
             self.disconnect(self._geo_mid)
             self._geo_mid = None
         x, y = self._geo
-        if not _win_place(self, x, y):
+        ok = _win_place(self, x, y)
+        _geo_log(f"geo restore: xy=({x},{y}) placed={ok}")
+        if not ok:
             GLib.timeout_add(400, lambda: _win_place(self, x, y))
 
     def _on_close_request(self, _win):
@@ -766,13 +797,23 @@ class MonitorWindow(Gtk.ApplicationWindow):
         cur = state.load()
         st["width"], st["height"] = cur["width"], cur["height"]
         st["x"], st["y"] = cur["x"], cur["y"]
+        st["pos"] = cur["pos"]
         if not self.is_maximized():
-            st["width"] = self.get_allocated_width()
-            st["height"] = self.get_allocated_height()
+            # get_default_size(), NOT the allocation: set_default_size's
+            # docs name it as the size to re-save — the allocation carries
+            # the client shadow and feeds back into a growing/shrinking
+            # window (gtkwindow.c, 2026-12-27 lap)
+            dw, dh = self.get_default_size()
+            if dw > 0 and dh > 0:
+                st["width"], st["height"] = dw, dh
             if sys.platform == "win32":
                 pos = _win_rect(self)   # None when zoomed or unfindable
                 if pos:
                     st["x"], st["y"] = pos
+                    st["pos"] = True
+        _geo_log(f"geo save: max={self.is_maximized()} "
+                 f"default=({st['width']},{st['height']}) "
+                 f"pos={st['pos']} xy=({st['x']},{st['y']})")
         state.save(st)
         if self._last_full is not None:
             laststate.save(self._last_full)

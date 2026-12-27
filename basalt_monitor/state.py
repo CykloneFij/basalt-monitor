@@ -14,9 +14,10 @@ from . import config
 
 TOOL = "monitor"
 # width/height: window size everywhere; x/y: win32 only — on Wayland the
-# compositor owns placement and GTK4 has no say in it
+# compositor owns placement and GTK4 has no say in it.  pos: whether x/y
+# is a real saved position (0,0 is a place a window can actually sit).
 DEFAULTS = {"view": 0, "grid": True, "recent": 5, "width": 0, "height": 0,
-            "x": 0, "y": 0}
+            "x": 0, "y": 0, "pos": False}
 
 
 def load() -> dict:
