@@ -250,7 +250,7 @@ check {{
   border-radius: 4px;
 }}
 check:checked {{ background-color: {P.ACCENT}; border-color: {P.ACCENT}; }}
-/* --- the GTK-drawn title bar ---
+/* --- the GTK-drawn title bar + window edge ---
    win32 draws its own: gtk_window_realize builds a HeaderBar with
    .titlebar.default-decoration inside window.csd, and CSD is
    unconditional there.  The theme is light on win32 (no system
@@ -258,9 +258,12 @@ check:checked {{ background-color: {P.ACCENT}; border-color: {P.ACCENT}; }}
    other widget (2026-12-27 laptop: light 46px bar, unreadable title,
    dark-square caption buttons).  32px = the spike-era caption height.
    The title text needs no rule: `label {{ color: FG }}` above already
-   reaches it — FG on BG is readable. */
+   reaches it.  Lap 3 (user): bar + a 1px window edge in dark grey
+   (RAISED), so each window reads as an identifiable object; the
+   hover rides GREY_50 because LINE would now be darker than the bar. */
+window.csd {{ border: 1px solid {P.RAISED}; }}
 window.csd headerbar.titlebar {{
-  background-color: {P.BG}; background-image: none;
+  background-color: {P.RAISED}; background-image: none;
   box-shadow: none; border: none;
   min-height: 32px; padding: 0 6px;
 }}
@@ -270,7 +273,7 @@ window.csd headerbar.titlebar windowcontrols button {{
   min-width: 28px; min-height: 28px; border-radius: 6px;
 }}
 window.csd headerbar.titlebar windowcontrols button:hover {{
-  background-color: {P.LINE}; color: {P.FG};
+  background-color: {P.GREY_50}; color: {P.FG};
 }}
 """
 
@@ -338,8 +341,13 @@ def _dark_caption(win):
         u32.EnumWindows(proc(cb), 0)
         if debug:
             msg = f"caption: '{win.get_title()}' debug on, hits={len(hits)}"
-            print(msg, file=sys.stderr)
+            # File first: in a windowed build stderr is None, and the
+            # print below would raise and eat this line (2026-12-27 log).
             _caption_log(msg)
+            try:
+                print(msg, file=sys.stderr)
+            except Exception:
+                pass
         # All three go in unconditionally: 20 (immediate dark mode) is a
         # Win11 feature that can succeed as a no-op on Win10-lineage DWM —
         # an error-only fallback never fires there (laptop, build 26300,
@@ -367,10 +375,18 @@ def _dark_caption(win):
 
 
 def _caption_hook(win):
-    """DWM caption attributes now, and twice more shortly after: at
-    realize the Win32 window may not be enumerable yet, hence the
-    retries.  (The visible bar on win32 is GTK's CSD, not a DWM
-    caption — see the CSS pin above.)"""
+    """Re-push the title, then DWM caption attributes now and twice
+    more shortly after: at realize the Win32 window may not be
+    enumerable yet, hence the retries.  (The visible bar on win32 is
+    GTK's CSD, not a DWM caption — see the CSS pin above.)"""
+    # The title was set before realize, and gtk_window_set_title only
+    # forwards it to the surface when already realized (gtkwindow.c:2417)
+    # — realize itself never does — so the Win32 window text stayed
+    # empty: taskbar/Alt-Tab blank, and the hwnd enumeration (geometry
+    # position) found no window, so position was never saved.
+    # Re-setting here pushes it: RUN_FIRST runs the window's realize
+    # vfunc (surface created, realized=TRUE) before this handler.
+    win.set_title(win.get_title())
     _dark_caption(win)
     GLib.timeout_add(400, lambda: _dark_caption(win))
     GLib.timeout_add(1500, lambda: _dark_caption(win))
