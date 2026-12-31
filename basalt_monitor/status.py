@@ -53,9 +53,10 @@ class StatusSection(Gtk.Box):
             word, col = "loaded", P.OK
         else:
             word, col = "off", FG2
+        quant = (m.get("engine") or {}).get("quant")
         segs = [
             ("basalt ", DIM, False),
-            (st.get("model") or "?", FG, True),
+            ((st.get("model") or "?") + (f" ({quant})" if quant else ""), FG, True),
             ("  ·  engine ", DIM, False), (st.get("engine") or "?", None, False),
             ("  ·  up ", DIM, False), (uptime(st.get("uptime_s")), None, False),
             ("  ·  ", DIM, False), (word, col, True),
