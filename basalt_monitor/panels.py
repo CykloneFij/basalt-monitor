@@ -17,6 +17,7 @@ from __future__ import annotations
 import cairo
 import math
 import time
+from collections import deque
 
 import gi
 gi.require_version("Gtk", "4.0")
@@ -61,15 +62,17 @@ def _h3(title: str, extra: str = "") -> Gtk.Box:
     return row
 
 
-def _h4(title: str, extra: str = "") -> Gtk.Box:
-    """A card heading (.scard h4 / .hw h4): mono uppercase, meta right."""
+def _h4(title: str, extra: str = "", hot: bool = False) -> Gtk.Box:
+    """A card heading (.scard h4 / .hw h4): mono uppercase, meta right.
+    hot=True styles the meta as a GPU-card number — bright, 13px,
+    weight 500 (bp-sb-num) — instead of the dim meta grey."""
     row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
     t = _lbl(title.upper(), "bp-h4")
     t.set_hexpand(True)
     t.set_ellipsize(Pango.EllipsizeMode.END)
     row.append(t)
     if extra:
-        row.append(_lbl(extra, "bp-h4-s"))
+        row.append(_lbl(extra, "bp-sb-num" if hot else "bp-h4-s"))
     return row
 
 
@@ -1484,6 +1487,10 @@ class HardwarePage(Gtk.Box):
         self._gpu.set_hexpand(True)
         self._sys = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=16)
         self._sys.set_size_request(340, -1)
+        # the CPU load buffer: the engine sends no cpu history, so the
+        # page keeps its own — the last 60 samples, newest at the right.
+        self._cpu_hist: deque = deque(maxlen=60)
+        self._cpu_t = 0.0
         self.append(self._gpu)
         self.append(self._sys)
 
@@ -1492,6 +1499,13 @@ class HardwarePage(Gtk.Box):
         static = m.get("hardware_static") or {}
         hist = m.get("history") or {}
         eng = m.get("engine") or {}
+        # buffer the CPU load for the spark below the head: time-guarded
+        # so a view-switch re-feed of the same metrics never
+        # double-samples (the polls themselves are ~500 ms apart).
+        now = time.monotonic()
+        if is_num(hw.get("cpu")) and now - self._cpu_t >= 0.4:
+            self._cpu_hist.append(hw["cpu"])
+            self._cpu_t = now
         G = hw.get("gpus") or []
         H = {x.get("index"): x for x in hist.get("gpus") or []}
         named = {g.get("index"): short_gpu(g.get("name"))
@@ -1541,7 +1555,12 @@ class HardwarePage(Gtk.Box):
         blk.add_css_class("bp-blk")
         blk.append(_h4(short_cpu(static.get("cpu_name")) or "CPU",
                        f"{_js_round(hw['cpu'])}%"
-                       if is_num(hw.get("cpu")) else ""))
+                       if is_num(hw.get("cpu")) else "", hot=True))
+        # the live load graph — app-buffered (the engine sends no cpu
+        # history), the GPU load chart's own orange and 0-100 axis.
+        ch = SparkChart(48, P.ACCENT)
+        ch.feed(tail60(list(self._cpu_hist)), lo=0, hi=100)
+        blk.append(ch)
         for i, v in enumerate(hw.get("cpu_ccd") or []):
             row = Gtk.Grid()
             row.add_css_class("bp-ccd")
