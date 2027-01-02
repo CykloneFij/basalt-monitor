@@ -659,6 +659,7 @@ class ConnectDialog(Gtk.Dialog):
         self.set_default_response(Gtk.ResponseType.OK)
         self.connect("response", self._on_response)
         self.connect("close-request", self._on_wm_close)
+        self._space_action_buttons()
 
     def _on_wm_close(self, _dlg):
         """The window manager (or Escape) closed it: same as cancelling."""
@@ -697,6 +698,27 @@ class ConnectDialog(Gtk.Dialog):
         widget's destroy signal only at disposal, too late to matter."""
         self._win._dlg = None
         dlg.destroy()
+
+    def _space_action_buttons(self, gap: int = 10, edge: int = 14):
+        """Gtk.Dialog keeps its action area private; walk the vbox
+        for the 'dialog-action-box' node (a stable CSS name — themes
+        style it too).  The pair shipped flush to the window's
+        bottom-right edge; give it edge margins and a gap between
+        the buttons (the user's nit pick, 2027-01-01)."""
+        vbox = self.get_content_area().get_parent()
+        if vbox is None:
+            return
+        child = vbox.get_first_child()
+        while child is not None:
+            if "dialog-action-box" in child.get_css_classes():
+                child.set_margin_top(gap)
+                child.set_margin_end(edge)
+                child.set_margin_bottom(edge)
+                inner = child.get_first_child()
+                if inner is not None:
+                    inner.set_spacing(gap)
+                return
+            child = child.get_next_sibling()
 
     def _fail(self, msg):
         self._err.set_text(msg)
