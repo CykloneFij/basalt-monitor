@@ -31,7 +31,7 @@ engine's web UI and TUI scripts use.
 
 ## Install
 
-Every artifact lives on the [v0.1.3 releases page](https://github.com/CykloneFij/basalt-monitor/releases/tag/v0.1.3).
+Every artifact lives on the [v0.1.4 releases page](https://github.com/CykloneFij/basalt-monitor/releases/tag/v0.1.4).
 First run asks for the engine URL and API key; both persist per device.
 
 ### Windows — portable, x64
@@ -39,9 +39,9 @@ First run asks for the engine URL and API key; both persist per device.
 Nothing to install — extract the zip and run the exe inside:
 
 ```powershell
-Invoke-WebRequest "https://github.com/CykloneFij/basalt-monitor/releases/download/v0.1.3/basalt_monitor-0.1.3_windows_x64_portable.zip" -OutFile basalt-monitor.zip
+Invoke-WebRequest "https://github.com/CykloneFij/basalt-monitor/releases/download/v0.1.4/basalt_monitor-0.1.4_windows_x64_portable.zip" -OutFile basalt-monitor.zip
 Expand-Archive .\basalt-monitor.zip
-.\basalt_monitor-0.1.3_windows_x64_portable\basalt-monitor.exe
+.\basalt_monitor-0.1.4_windows_x64_portable\basalt-monitor.exe
 ```
 
 ### Linux — pacman or pip
@@ -49,14 +49,14 @@ Expand-Archive .\basalt-monitor.zip
 Arch / CachyOS (GTK4 + pycairo come from the system):
 
 ```bash
-sudo pacman -U "https://github.com/CykloneFij/basalt-monitor/releases/download/v0.1.3/basalt-monitor-0.1.3-1-x86_64.pkg.tar.zst"
+sudo pacman -U "https://github.com/CykloneFij/basalt-monitor/releases/download/v0.1.4/basalt-monitor-0.1.4-1-x86_64.pkg.tar.zst"
 basalt-monitor
 ```
 
 Anywhere with Python ≥ 3.12 + GTK4 + pycairo:
 
 ```bash
-pip install "https://github.com/CykloneFij/basalt-monitor/releases/download/v0.1.3/basalt_monitor-0.1.3-py3-none-any.whl"
+pip install "https://github.com/CykloneFij/basalt-monitor/releases/download/v0.1.4/basalt_monitor-0.1.4-py3-none-any.whl"
 basalt-monitor
 ```
 
@@ -65,7 +65,7 @@ basalt-monitor
 Signed APK, over USB or wireless adb:
 
 ```bash
-adb install basalt_monitor-0.1.3_arm64-v8a.apk
+adb install basalt_monitor-0.1.4_arm64-v8a.apk
 ```
 
 ## Requirements

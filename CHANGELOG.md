@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.1.4 — 2027-01-01
+
+- **Options-dialog buttons get breathing room** — Cancel/Connect were
+  flush to the window's bottom-right edge; they now carry edge
+  margins and a gap between the pair (desktop).
+- Android: version alignment only — no UI change (its dialog buttons
+  already sit inside the sheet's padding).
+
 ## 0.1.3 — 2027-01-01
 
 - **Options dialog fully unified across platforms** — same fields,
