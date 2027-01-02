@@ -20,6 +20,7 @@ from . import conf
 from . import laststate
 from . import palette as P
 from . import state
+from . import __build_date__, __version__
 from .client import BasaltClient, BasaltError, Poller
 from .config import APP_ID, CACHE_EVERY, DEF_URL
 from .opencode import AgentPoller
@@ -512,7 +513,7 @@ def _win_place(win, x, y):
 class ViewTabs(Gtk.Box):
     """Bottom row: the four view pills — webui labels with their counts
     (sans label, mono count, hot tints) inside Android-style outlined
-    pills — plus the server switch.  Keys 1-4 still switch views."""
+    pills — plus the options switch.  Keys 1-4 still switch views."""
 
     def __init__(self, on_view, on_server):
         super().__init__(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
@@ -533,7 +534,7 @@ class ViewTabs(Gtk.Box):
             btn.connect("clicked", lambda _b, i=i: on_view(i))
             self.append(btn)
             self._pills.append((btn, cnt))
-        srv = Gtk.Button(label="Server")
+        srv = Gtk.Button(label="Options")
         srv.add_css_class("vtab")
         srv.connect("clicked", lambda _b: on_server())
         self.append(srv)
@@ -586,7 +587,7 @@ class ConnectDialog(Gtk.Dialog):
     marks the startup dialog — cancelling it ends the run."""
 
     def __init__(self, win: "MonitorWindow", first: bool):
-        super().__init__(transient_for=win, modal=True, title="Connect")
+        super().__init__(transient_for=win, modal=True, title="Options")
         self._win = win
         self._first = first
         self.set_default_size(460, -1)
@@ -636,6 +637,13 @@ class ConnectDialog(Gtk.Dialog):
         self._err.add_css_class("err")
         self._err.set_visible(False)
         box.append(self._err)
+
+        # the build's identity — which version runs on this device (the
+        # user tracks versions per platform, 2027-01-01)
+        ver = Gtk.Label(xalign=0,
+                        label=f"{__version__} · built {__build_date__}")
+        ver.add_css_class("dim")
+        box.append(ver)
 
         self.add_button("Cancel", Gtk.ResponseType.CANCEL)
         connect_btn = self.add_button("Connect", Gtk.ResponseType.OK)
@@ -808,12 +816,12 @@ class MonitorWindow(Gtk.ApplicationWindow):
         self.tabs.set_active(n)
         self._update_footer()
 
-    # --- keys (the TUI's q/g/r/1-4, plus c connect for this device's conf) ---
+    # --- keys (the TUI's q/g/r/1-4, plus c options for this device's conf) ---
 
     def _update_footer(self):
         # the tabs carry the view name now; the footer keeps the keys
         self.footer.set_text(
-            "q quit · c connect · g grid " + ("on" if self._grid else "off")
+            "q quit · c options · g grid " + ("on" if self._grid else "off")
             + f" · r requests {self._n_recent}")
 
     def _on_key(self, _ctl, keyval, _code, _state) -> bool:
