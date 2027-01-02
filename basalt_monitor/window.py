@@ -602,7 +602,7 @@ class ConnectDialog(Gtk.Dialog):
         box.set_margin_start(14)
         box.set_margin_end(14)
 
-        box.append(Gtk.Label(xalign=0, label="Server url"))
+        box.append(Gtk.Label(xalign=0, label="Engine URL"))
         self._url = Gtk.Entry()
         self._url.set_text(win.conn_url or DEF_URL)
         self._url.set_activates_default(True)
@@ -625,13 +625,21 @@ class ConnectDialog(Gtk.Dialog):
         mirror = Gtk.Label(xalign=0, label="OpenCode mirror (optional)")
         mirror.add_css_class("dim")
         box.append(mirror)
+        box.append(Gtk.Label(xalign=0, label="Service URL"))
         self._agent_url = Gtk.Entry()
         self._agent_url.set_text(win.agent_url)
         box.append(self._agent_url)
+        box.append(Gtk.Label(xalign=0, label="Service password"))
         self._agent_pass = Gtk.Entry()
         self._agent_pass.set_text(win.agent_pass)
         self._agent_pass.set_visibility(False)
         box.append(self._agent_pass)
+        # the mirror secret gets its own toggle, like the API key's
+        # (Options-dialog parity, 2027-01-01)
+        show_pass = Gtk.CheckButton(label="show password")
+        show_pass.connect("toggled",
+                          lambda b: self._agent_pass.set_visibility(b.get_active()))
+        box.append(show_pass)
 
         self._err = Gtk.Label(xalign=0, wrap=True)
         self._err.add_css_class("err")
