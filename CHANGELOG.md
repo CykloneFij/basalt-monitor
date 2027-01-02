@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.1.3 — 2027-01-01
+
+- **Options dialog fully unified across platforms** — same fields,
+  same labels above each field (Engine URL, API key, Service URL,
+  Service password), a visibility toggle for both secrets ("show
+  key", "show password"), same version line and buttons everywhere.
+- Android: in-box floating labels replaced with above-field labels
+  (the desktop's pattern — a GtkEntry can't float a label);
+  "show key" + "show password" toggles added.
+- Desktop: "Server url" → "Engine URL"; mirror fields labeled;
+  "show password" toggle for the mirror secret.
+
 ## 0.1.2 — 2027-01-01
 
 - **Options unified across platforms** — the desktop "Server" pill and
